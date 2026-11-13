@@ -17,6 +17,7 @@ import {
   fetchTransactions as fetchTransactionsFromDB,
   addTransaction as addTransactionToDB,
   deleteTransaction as deleteTransactionFromDB,
+  addMoreToTransaction as addMoreToTransactionDB,
 } from '../../utils/database';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -43,6 +44,10 @@ const LendingsAndBorrowingsPage: React.FC<LendingsAndBorrowingsPageProp> = ({ us
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isAddingTransaction, setIsAddingTransaction] = useState<boolean>(false);
+  // Add-more modal state
+  const [addMoreTarget, setAddMoreTarget] = useState<Transaction | null>(null);
+  const [addMoreAmount, setAddMoreAmount] = useState<string>('');
+  const [isAddingMore, setIsAddingMore] = useState<boolean>(false);
 
   useEffect(() => {
     fetchTransactions();
@@ -146,6 +151,55 @@ const deleteTransaction = async (transactionId: number, personName: string) => {
   );
 };
 
+const settleTransaction = async (transactionId: number, personName: string) => {
+  Alert.alert(
+    'Mark as Settled',
+    `Mark the transaction with ${personName} as settled? This will remove it from your records.`,
+    [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Settled ✓',
+        onPress: async () => {
+          try {
+            await deleteTransactionFromDB(type, transactionId);
+            setTransactions(prev =>
+              prev.filter(transaction => transaction.id !== transactionId)
+            );
+          } catch (error) {
+            console.error('Error settling transaction:', error);
+            Alert.alert('Error', 'Failed to settle transaction');
+          }
+        },
+      },
+    ]
+  );
+};
+
+
+const handleAddMore = async () => {
+  if (!addMoreTarget) return;
+  const extra = parseFloat(addMoreAmount);
+  if (isNaN(extra) || extra <= 0) {
+    Alert.alert('Invalid Amount', 'Please enter a valid positive amount.');
+    return;
+  }
+  try {
+    setIsAddingMore(true);
+    await addMoreToTransactionDB(type, addMoreTarget.id, extra, addMoreTarget.amount);
+    setTransactions(prev =>
+      prev.map(t =>
+        t.id === addMoreTarget.id ? { ...t, amount: t.amount + extra } : t
+      )
+    );
+    setAddMoreTarget(null);
+    setAddMoreAmount('');
+  } catch (error) {
+    console.error('Error adding more to transaction:', error);
+    Alert.alert('Error', 'Failed to update transaction.');
+  } finally {
+    setIsAddingMore(false);
+  }
+};
 
   const formatDate = (dateString: string): string => {
     const date = new Date(dateString);
@@ -179,6 +233,18 @@ const deleteTransaction = async (transactionId: number, personName: string) => {
           </Text>
         </View>
       </View>
+      <TouchableOpacity
+        style={styles.addMoreIconContainer}
+        onPress={() => { setAddMoreTarget(item); setAddMoreAmount(''); }}
+      >
+        <Ionicons name="add-circle-outline" size={20} color="#FEAE65" />
+      </TouchableOpacity>
+      <TouchableOpacity 
+        style={styles.settleIconContainer} 
+        onPress={() => settleTransaction(item.id, item.person_name)}
+      >
+        <Ionicons name="checkmark-circle-outline" size={20} color="#4CAF50" />
+      </TouchableOpacity>
       <TouchableOpacity 
         style={styles.deleteIconContainer} 
         onPress={() => deleteTransaction(item.id, item.person_name)}
@@ -289,6 +355,54 @@ const deleteTransaction = async (transactionId: number, personName: string) => {
           Add {type === 'lending' ? 'Lending' : 'Borrowing'}
         </Text>
       </TouchableOpacity>
+
+      {/* Add More Modal */}
+      <Modal
+        visible={addMoreTarget !== null}
+        transparent={true}
+        animationType="fade"
+        onRequestClose={() => setAddMoreTarget(null)}
+      >
+        <View style={styles.modalOverlay}>
+          <View style={styles.addMoreModalContent}>
+            <Text style={styles.addMoreTitle}>
+              Add more to {addMoreTarget?.person_name}
+            </Text>
+            <Text style={styles.addMoreCurrent}>
+              Current: ₹{addMoreTarget?.amount.toFixed(2)}
+            </Text>
+            <TextInput
+              style={styles.addMoreInput}
+              placeholder="Additional amount (₹)"
+              placeholderTextColor="#888"
+              keyboardType="numeric"
+              value={addMoreAmount}
+              onChangeText={setAddMoreAmount}
+              autoFocus
+            />
+            <View style={styles.modalButtonContainer}>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.cancelButton]}
+                onPress={() => setAddMoreTarget(null)}
+                disabled={isAddingMore}
+              >
+                <Text style={styles.cancelButtonText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalButton, styles.addButton]}
+                onPress={handleAddMore}
+                disabled={isAddingMore}
+              >
+                {isAddingMore ? (
+                  <ActivityIndicator size="small" color="white" />
+                ) : (
+                  <Text style={styles.modalButtonText}>Add</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+          </View>
+        </View>
+      </Modal>
 
       <Modal 
         visible={isModalVisible} 
@@ -469,9 +583,50 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 16,
   },
-  deleteIconContainer: {
+  addMoreIconContainer: {
     marginLeft: 15,
     padding: 5,
+  },
+  deleteIconContainer: {
+    marginLeft: 8,
+    padding: 5,
+  },
+  settleIconContainer: {
+    marginLeft: 8,
+    padding: 5,
+  },
+  addMoreModalContent: {
+    width: '85%',
+    backgroundColor: '#1E1B2E',
+    borderRadius: 18,
+    padding: 24,
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(254,174,101,0.3)',
+  },
+  addMoreTitle: {
+    fontSize: 18,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    marginBottom: 4,
+    textAlign: 'center',
+  },
+  addMoreCurrent: {
+    fontSize: 14,
+    color: '#B0B0B0',
+    marginBottom: 16,
+  },
+  addMoreInput: {
+    width: '100%',
+    backgroundColor: '#2a2438',
+    borderRadius: 12,
+    padding: 15,
+    marginBottom: 16,
+    fontSize: 18,
+    color: 'white',
+    textAlign: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(254,174,101,0.4)',
   },
   emptyListContainer: {
     flex: 1,

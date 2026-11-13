@@ -658,6 +658,27 @@ export const deleteTransaction = async (
 };
 
 /**
+ * Adds more amount to an existing transaction (e.g. person borrows more).
+ * @param type - 'lending' or 'borrowing'.
+ * @param transactionId - The transaction ID.
+ * @param additionalAmount - The extra amount to add.
+ * @param currentAmount - The current amount on the record.
+ */
+export const addMoreToTransaction = async (
+  type: TransactionType,
+  transactionId: number,
+  additionalAmount: number,
+  currentAmount: number
+): Promise<void> => {
+  const { error } = await supabase
+    .from(type === 'lending' ? 'lendings' : 'borrowings')
+    .update({ amount: currentAmount + additionalAmount })
+    .eq('id', transactionId);
+
+  if (error) throw error;
+};
+
+/**
  * Fetches expenses for a specific user.
  *
  * @param userID - The ID of the user whose expenses are to be fetched.

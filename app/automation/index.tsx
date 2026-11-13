@@ -24,7 +24,6 @@ import {
 import {
     getRecurrenceDescription,
     getNextDueDateString,
-    processRecurringExpenses,
 } from '../../utils/recurringExpenseProcessor';
 import RecurringExpenseModal from '../components/RecurringExpenseModal';
 import { getCategoriesForUser } from '../../utils/database';
@@ -66,12 +65,9 @@ export default function AutomationScreen() {
             const cats = await getCategoriesForUser(userId);
             setCategories(cats);
 
-            // Load recurring expenses
+            // Load recurring expenses (processing is handled on app startup in user/index.tsx)
             const expenses = await getRecurringExpenses(userId);
             setRecurringExpenses(expenses);
-
-            // Process any due recurring expenses
-            await processRecurringExpenses(userId);
         } catch (error) {
             console.error('Error loading data:', error);
             Alert.alert('Error', 'Failed to load recurring expenses.');

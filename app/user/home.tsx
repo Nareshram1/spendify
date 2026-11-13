@@ -423,7 +423,8 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   };
 
   const handleDateChange = (selectedDate: string) => {
-    setDate(selectedDate);
+    // Normalize date picker output (YYYY/MM/DD) to YYYY-MM-DD
+    setDate(selectedDate.replace(/\//g, '-'));
   };
 
   const isFormValid = amount && selectedCategory && !amountError && !categoryError;

@@ -8,6 +8,12 @@ import { getActiveRecurringExpenses, updateRecurringExpense } from './recurringE
 import { ExpenseService } from './database';
 
 /**
+ * Per-user processing lock — prevents double-firing when both index.tsx and
+ * automation/index.tsx call processRecurringExpenses concurrently on startup.
+ */
+const _processingLock = new Set<string>();
+
+/**
  * Calculate the next due date for a recurring expense
  */
 export const calculateNextDueDate = (
@@ -58,107 +64,47 @@ export const calculateNextDueDate = (
 };
 
 /**
- * Check if a recurring expense should create a new expense
+ * Check if a recurring expense should create a new expense.
+ * Works against a *local* copy of the expense (no DB calls).
  */
 export const shouldCreateExpense = (
     expense: RecurringExpense,
     currentDate: Date = new Date()
 ): boolean => {
-    // Check if active
-    if (!expense.is_active) {
-        return false;
-    }
+    if (!expense.is_active) return false;
 
-    // Check end condition
     if (expense.end_condition === 'on_date' && expense.end_date) {
-        const endDate = new Date(expense.end_date);
-        if (currentDate > endDate) {
-            return false;
-        }
+        if (currentDate > new Date(expense.end_date)) return false;
     }
 
     if (expense.end_condition === 'after_occurrences' && expense.occurrence_count) {
-        if (expense.occurrences_created >= expense.occurrence_count) {
-            return false;
-        }
+        if (expense.occurrences_created >= expense.occurrence_count) return false;
     }
 
-    // Check if due
     const nextDueDate = expense.next_due_date
         ? new Date(expense.next_due_date)
         : new Date(expense.start_date);
 
-    // Set time to start of day for comparison
-    const currentDateStart = new Date(currentDate);
-    currentDateStart.setHours(0, 0, 0, 0);
+    const todayStart = new Date(currentDate);
+    todayStart.setHours(0, 0, 0, 0);
 
-    const dueDateStart = new Date(nextDueDate);
-    dueDateStart.setHours(0, 0, 0, 0);
+    const dueStart = new Date(nextDueDate);
+    dueStart.setHours(0, 0, 0, 0);
 
-    return dueDateStart <= currentDateStart;
+    return dueStart <= todayStart;
 };
 
 /**
- * Create an actual expense from a recurring expense template
- */
-export const createExpenseFromRecurring = async (
-    recurringExpense: RecurringExpense
-): Promise<boolean> => {
-    try {
-        const expenseDate = recurringExpense.next_due_date
-            ? new Date(recurringExpense.next_due_date)
-            : new Date();
-
-        // Create the expense using ExpenseService
-        const createdExpense = await ExpenseService.createExpense({
-            user_id: recurringExpense.user_id,
-            amount: recurringExpense.amount,
-            category_id: recurringExpense.category_id,
-            expense_method: 'upi', // Default method, could be made configurable
-            expense_date: expenseDate.toISOString(),
-        });
-
-        if (!createdExpense) {
-            console.error('Failed to create expense from recurring template');
-            return false;
-        }
-
-        // Update recurring expense tracking
-        const nextDueDate = calculateNextDueDate(expenseDate, recurringExpense);
-
-        await updateRecurringExpense(
-            recurringExpense.user_id,
-            recurringExpense.id,
-            {
-                occurrences_created: recurringExpense.occurrences_created + 1,
-                last_created_date: expenseDate.toISOString(),
-                next_due_date: nextDueDate.toISOString(),
-            }
-        );
-
-        // If this was the last occurrence, deactivate
-        if (
-            recurringExpense.end_condition === 'after_occurrences' &&
-            recurringExpense.occurrence_count &&
-            recurringExpense.occurrences_created + 1 >= recurringExpense.occurrence_count
-        ) {
-            await updateRecurringExpense(
-                recurringExpense.user_id,
-                recurringExpense.id,
-                { is_active: false }
-            );
-        }
-
-        return true;
-    } catch (error) {
-        console.error('Error creating expense from recurring:', error);
-        return false;
-    }
-};
-
-/**
- * Process all recurring expenses for a user
- * This should be called on app startup and periodically
+ * Process all recurring expenses for a user.
+ *
+ * Key design decisions to prevent doubling:
+ *   1. We fetch the full list ONCE at the start.
+ *   2. All state mutations (next_due_date, occurrences_created) are tracked
+ *      locally in a mutable copy — no mid-loop re-fetches that could race.
+ *   3. A simple in-memory lock prevents two concurrent calls for the same user
+ *      (e.g. from index.tsx startup AND automation/index.tsx loadData).
+ *   4. Each expense is only created for dates strictly in the past or today;
+ *      future dates are skipped immediately.
  */
 export const processRecurringExpenses = async (
     userId: string
@@ -169,45 +115,122 @@ export const processRecurringExpenses = async (
         errors: [],
     };
 
+    // --- Lock guard ---
+    if (_processingLock.has(userId)) {
+        console.log(`[Recurring] Skipping — already processing for user ${userId}`);
+        return result;
+    }
+    _processingLock.add(userId);
+
     try {
         const recurringExpenses = await getActiveRecurringExpenses(userId);
         const currentDate = new Date();
 
-        for (const expense of recurringExpenses) {
+        for (const originalExpense of recurringExpenses) {
+            // Work on a mutable local copy so we can track incremental state
+            // without hitting the database on every iteration.
+            let expense: RecurringExpense = { ...originalExpense };
+
             try {
-                // Check if we need to create multiple expenses (in case app wasn't opened for a while)
-                let shouldCreate = shouldCreateExpense(expense, currentDate);
-                let safetyCounter = 0;
-                const MAX_ITERATIONS = 100; // Prevent infinite loops
+                // ── Safety: next_due_date must never be before start_date ──────────────
+                // This handles: (a) user edits start_date but old next_due_date lingers,
+                // (b) Supabase sync returning stale data, (c) any other corruption.
+                const startDateMs = new Date(expense.start_date).getTime();
+                const dueDateMs = expense.next_due_date
+                    ? new Date(expense.next_due_date).getTime()
+                    : startDateMs;
 
-                while (shouldCreate && safetyCounter < MAX_ITERATIONS) {
-                    const created = await createExpenseFromRecurring(expense);
+                if (dueDateMs < startDateMs) {
+                    console.warn(
+                        `[Recurring] next_due_date (${expense.next_due_date}) is before start_date ` +
+                        `(${expense.start_date}) for ID ${expense.id}. Resetting to start_date.`
+                    );
+                    expense = {
+                        ...expense,
+                        next_due_date: expense.start_date,
+                        occurrences_created: 0,
+                        last_created_date: undefined,
+                    };
+                    // Persist fix immediately so future runs are also clean
+                    await updateRecurringExpense(userId, expense.id, {
+                        next_due_date: expense.start_date,
+                        occurrences_created: 0,
+                        last_created_date: undefined,
+                    });
+                }
 
-                    if (created) {
-                        result.expensesCreated++;
-                    } else {
+                // ── Guard: skip if category_id is empty (would fail DB insert) ─────────
+                if (!expense.category_id) {
+                    console.warn(`[Recurring] Skipping ID ${expense.id}: empty category_id`);
+                    result.errors.push(`Skipped recurring ID ${expense.id}: no category set`);
+                    continue;
+                }
+                const MAX_ITERATIONS = 60; // Safety cap: at most 60 missed periods per run
+                let iterations = 0;
+
+                while (shouldCreateExpense(expense, currentDate) && iterations < MAX_ITERATIONS) {
+                    iterations++;
+
+                    // Determine the date for this expense instance
+                    const expenseDateObj = expense.next_due_date
+                        ? new Date(expense.next_due_date)
+                        : new Date(expense.start_date);
+
+                    // Create the actual expense record
+                    const created = await ExpenseService.createExpense({
+                        user_id: expense.user_id,
+                        amount: expense.amount,
+                        category_id: expense.category_id,
+                        expense_method: 'upi',
+                        expense_date: expenseDateObj.toISOString(),
+                    });
+
+                    if (!created) {
                         result.errors.push(`Failed to create expense for recurring ID: ${expense.id}`);
                         break;
                     }
 
-                    // Refresh the expense data to get updated next_due_date
-                    const updatedExpense = await getActiveRecurringExpenses(userId);
-                    const currentExpense = updatedExpense.find(e => e.id === expense.id);
+                    result.expensesCreated++;
 
-                    if (!currentExpense) {
-                        break;
+                    // Advance the local copy's state
+                    const nextDueDate = calculateNextDueDate(expenseDateObj, expense);
+                    const newOccurrencesCreated = expense.occurrences_created + 1;
+
+                    expense = {
+                        ...expense,
+                        occurrences_created: newOccurrencesCreated,
+                        last_created_date: expenseDateObj.toISOString(),
+                        next_due_date: nextDueDate.toISOString(),
+                    };
+
+                    // Deactivate locally if limit reached
+                    if (
+                        expense.end_condition === 'after_occurrences' &&
+                        expense.occurrence_count &&
+                        newOccurrencesCreated >= expense.occurrence_count
+                    ) {
+                        expense = { ...expense, is_active: false };
                     }
-
-                    shouldCreate = shouldCreateExpense(currentExpense, currentDate);
-                    safetyCounter++;
                 }
 
-                if (safetyCounter >= MAX_ITERATIONS) {
+                if (iterations >= MAX_ITERATIONS) {
                     result.errors.push(`Safety limit reached for recurring ID: ${expense.id}`);
                 }
+
+                // Persist the final local state to DB in a single write
+                // (only if anything actually changed)
+                if (expense.occurrences_created !== originalExpense.occurrences_created) {
+                    await updateRecurringExpense(userId, expense.id, {
+                        occurrences_created: expense.occurrences_created,
+                        last_created_date: expense.last_created_date,
+                        next_due_date: expense.next_due_date,
+                        is_active: expense.is_active,
+                    });
+                }
+
             } catch (error) {
-                const errorMessage = error instanceof Error ? error.message : 'Unknown error';
-                result.errors.push(`Error processing recurring ID ${expense.id}: ${errorMessage}`);
+                const msg = error instanceof Error ? error.message : 'Unknown error';
+                result.errors.push(`Error processing recurring ID ${expense.id}: ${msg}`);
             }
         }
 
@@ -215,15 +238,18 @@ export const processRecurringExpenses = async (
             result.success = false;
         }
 
-        console.log('Recurring expenses processed:', result);
+        console.log('[Recurring] Processing complete:', result);
         return result;
+
     } catch (error) {
-        console.error('Error in processRecurringExpenses:', error);
+        console.error('[Recurring] Fatal error in processRecurringExpenses:', error);
         return {
             success: false,
             expensesCreated: 0,
             errors: [error instanceof Error ? error.message : 'Unknown error'],
         };
+    } finally {
+        _processingLock.delete(userId);
     }
 };
 
@@ -255,7 +281,6 @@ export const getRecurrenceDescription = (expense: RecurringExpense): string => {
             break;
     }
 
-    // Add end condition
     if (expense.end_condition === 'on_date' && expense.end_date) {
         const endDate = new Date(expense.end_date);
         description += ` until ${endDate.toLocaleDateString('en-GB', {

@@ -41,14 +41,28 @@ export const saveRecurringExpense = async (
             // Update existing
             const index = expenses.findIndex(e => e.id === expense.id);
             if (index !== -1) {
+                const existing = expenses[index];
+
+                // If start_date changed, reset next_due_date to the new start_date
+                // so we don't backfill from the old date.
+                const startDateChanged =
+                    expense.start_date && expense.start_date !== existing.start_date;
+                const newNextDueDate = startDateChanged
+                    ? expense.start_date
+                    : (expense.next_due_date ?? existing.next_due_date);
+
                 expenses[index] = {
-                    ...expenses[index],
+                    ...existing,
                     ...expense,
+                    next_due_date: newNextDueDate,
+                    // Reset tracking counters only if start_date changed
+                    occurrences_created: startDateChanged ? 0 : existing.occurrences_created,
+                    last_created_date: startDateChanged ? undefined : existing.last_created_date,
                     updated_at: now,
                 };
                 await AsyncStorage.setItem(storageKey, JSON.stringify(expenses));
 
-                // Optional: Sync to Supabase
+                // Sync to Supabase
                 await syncToSupabase(expenses[index]);
 
                 return expenses[index];
@@ -56,6 +70,7 @@ export const saveRecurringExpense = async (
         }
 
         // Create new
+        const startDate = expense.start_date || new Date().toISOString();
         const newExpense: RecurringExpense = {
             id: generateId(),
             user_id: userId,
@@ -65,14 +80,15 @@ export const saveRecurringExpense = async (
             recurrence_interval: expense.recurrence_interval || 'monthly',
             custom_interval_value: expense.custom_interval_value,
             custom_interval_unit: expense.custom_interval_unit,
-            start_date: expense.start_date || new Date().toISOString(),
+            start_date: startDate,
             end_condition: expense.end_condition || 'never',
             end_date: expense.end_date,
             occurrence_count: expense.occurrence_count,
             occurrences_created: 0,
             is_active: expense.is_active !== undefined ? expense.is_active : true,
             last_created_date: undefined,
-            next_due_date: expense.next_due_date || expense.start_date || new Date().toISOString(),
+            // next_due_date must equal start_date for new expenses — never an arbitrary old value
+            next_due_date: startDate,
             created_at: now,
             updated_at: now,
         };
@@ -317,11 +333,11 @@ const fetchFromSupabase = async (userId: string): Promise<RecurringExpense[]> =>
             return [];
         }
 
-        // Save to local storage
-        if (data && data.length > 0) {
-            const storageKey = getStorageKey(userId);
-            await AsyncStorage.setItem(storageKey, JSON.stringify(data));
-        }
+        // NOTE: We intentionally do NOT overwrite AsyncStorage here.
+        // AsyncStorage is the source of truth for tracking state (next_due_date,
+        // occurrences_created, last_created_date). Blindly overwriting with Supabase
+        // data would reset the processor's progress and cause duplicate expenses.
+        // The merge in getRecurringExpenses handles reconciliation.
 
         return data || [];
     } catch (error) {

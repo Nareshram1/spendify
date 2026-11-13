@@ -168,6 +168,19 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
               ₹{Math.abs(remainingBudget).toFixed(2)}
               {isOverBudget ? ' Over' : ' Left'}
             </Text>
+            {budget > 0 && (
+              <View style={styles.progressBarContainer}>
+                <View
+                  style={[
+                    styles.progressBarFill,
+                    {
+                      width: `${Math.min((monthExpense / budget) * 100, 100)}%` as any,
+                      backgroundColor: isOverBudget ? '#FF6B6B' : '#0ac7b8',
+                    },
+                  ]}
+                />
+              </View>
+            )}
           </View>
         </Pressable>
         <Pressable
@@ -407,6 +420,18 @@ const styles = StyleSheet.create({
   },
   aggregatedIcon: {
     // marginHorizontal:2,
+  },
+  progressBarContainer: {
+    height: 5,
+    backgroundColor: 'rgba(255,255,255,0.15)',
+    borderRadius: 3,
+    marginTop: 7,
+    width: 150,
+    overflow: 'hidden',
+  },
+  progressBarFill: {
+    height: 5,
+    borderRadius: 3,
   },
   footer: {
     marginTop: 10,
