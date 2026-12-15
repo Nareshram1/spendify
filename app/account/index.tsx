@@ -24,6 +24,8 @@ import {
 } from '@/utils/database';
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
+import appConfig from '../../app.json';
+import AppTutorialModal from '../components/AppTutorialModal';
 
 interface UserInfo {
   name: string;
@@ -39,6 +41,7 @@ function Account(): JSX.Element {
   });
   const [isDeleteModalVisible, setDeleteModalVisible] = useState(false);
   const [isExportModalVisible, setExportModalVisible] = useState(false);
+  const [isTutorialVisible, setIsTutorialVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -268,6 +271,10 @@ function Account(): JSX.Element {
               <Text style={styles.infoLabel}>Member Since:</Text>
               <Text style={styles.infoValue}>{userInfo.memberSince}</Text>
             </View>
+            <View style={styles.infoRow}>
+              <Text style={styles.infoLabel}>App Version:</Text>
+              <Text style={styles.infoValue}>v{appConfig.expo.version}</Text>
+            </View>
           </View>
 
           {/* Password */}
@@ -291,6 +298,10 @@ function Account(): JSX.Element {
           {/* Other Options */}
           <View style={styles.section}>
             <Text style={styles.sectionHeader}>Other Options</Text>
+            <TouchableOpacity style={styles.button} onPress={() => setIsTutorialVisible(true)}>
+              <Ionicons name="school-outline" size={20} color="#171223" />
+              <Text style={styles.buttonText}>  View App Tutorial</Text>
+            </TouchableOpacity>
             <TouchableOpacity style={styles.button} onPress={handleLogOut}>
               <Ionicons name="log-out-outline" size={20} color="#171223" />
               <Text style={styles.buttonText}>  Logout</Text>
@@ -301,6 +312,10 @@ function Account(): JSX.Element {
             </TouchableOpacity>
           </View>
 
+          <AppTutorialModal
+            visible={isTutorialVisible}
+            onClose={() => setIsTutorialVisible(false)}
+          />
           {/* Delete Modal */}
           <Modal animationType="slide" transparent={true} visible={isDeleteModalVisible} onRequestClose={cancelDeleteAccount}>
             <View style={styles.centeredView}>

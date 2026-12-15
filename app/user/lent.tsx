@@ -17,7 +17,7 @@ import {
   fetchTransactions as fetchTransactionsFromDB,
   addTransaction as addTransactionToDB,
   deleteTransaction as deleteTransactionFromDB,
-  addMoreToTransaction as addMoreToTransactionDB,
+  updateTransactionAmount as updateTransactionAmountDB,
 } from '../../utils/database';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -44,10 +44,11 @@ const LendingsAndBorrowingsPage: React.FC<LendingsAndBorrowingsPageProp> = ({ us
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isAddingTransaction, setIsAddingTransaction] = useState<boolean>(false);
-  // Add-more modal state
-  const [addMoreTarget, setAddMoreTarget] = useState<Transaction | null>(null);
-  const [addMoreAmount, setAddMoreAmount] = useState<string>('');
-  const [isAddingMore, setIsAddingMore] = useState<boolean>(false);
+  // Adjust balance modal state (Add and Minus)
+  const [adjustTarget, setAdjustTarget] = useState<Transaction | null>(null);
+  const [adjustMode, setAdjustMode] = useState<'add' | 'subtract'>('add');
+  const [adjustAmount, setAdjustAmount] = useState<string>('');
+  const [isAdjusting, setIsAdjusting] = useState<boolean>(false);
 
   useEffect(() => {
     fetchTransactions();
@@ -176,38 +177,94 @@ const settleTransaction = async (transactionId: number, personName: string) => {
 };
 
 
-const handleAddMore = async () => {
-  if (!addMoreTarget) return;
-  const extra = parseFloat(addMoreAmount);
-  if (isNaN(extra) || extra <= 0) {
-    Alert.alert('Invalid Amount', 'Please enter a valid positive amount.');
-    return;
-  }
-  try {
-    setIsAddingMore(true);
-    await addMoreToTransactionDB(type, addMoreTarget.id, extra, addMoreTarget.amount);
-    setTransactions(prev =>
-      prev.map(t =>
-        t.id === addMoreTarget.id ? { ...t, amount: t.amount + extra } : t
-      )
-    );
-    setAddMoreTarget(null);
-    setAddMoreAmount('');
-  } catch (error) {
-    console.error('Error adding more to transaction:', error);
-    Alert.alert('Error', 'Failed to update transaction.');
-  } finally {
-    setIsAddingMore(false);
-  }
-};
+  const handleAdjustBalance = async () => {
+    if (!adjustTarget) return;
+    const val = parseFloat(adjustAmount);
+    if (isNaN(val) || val <= 0) {
+      Alert.alert('Invalid Amount', 'Please enter a valid positive amount.');
+      return;
+    }
 
-  const formatDate = (dateString: string): string => {
-    const date = new Date(dateString);
-    return date.toLocaleDateString('en-US', { 
-      year: 'numeric', 
-      month: 'short', 
-      day: 'numeric' 
-    });
+    if (adjustMode === 'subtract') {
+      if (val > adjustTarget.amount) {
+        Alert.alert(
+          'Invalid Amount',
+          `Cannot deduct ₹${val.toFixed(2)} because the current balance is only ₹${adjustTarget.amount.toFixed(2)}.`
+        );
+        return;
+      }
+
+      if (val === adjustTarget.amount) {
+        Alert.alert(
+          'Settle Transaction',
+          `Deducting ₹${val.toFixed(2)} will bring the balance to ₹0. Mark this transaction as settled?`,
+          [
+            { text: 'Cancel', style: 'cancel' },
+            {
+              text: 'Settle ✓',
+              onPress: async () => {
+                try {
+                  setIsAdjusting(true);
+                  await deleteTransactionFromDB(type, adjustTarget.id);
+                  setTransactions(prev => prev.filter(t => t.id !== adjustTarget.id));
+                  setAdjustTarget(null);
+                  setAdjustAmount('');
+                } catch (error) {
+                  console.error('Error settling transaction:', error);
+                  Alert.alert('Error', 'Failed to settle transaction.');
+                } finally {
+                  setIsAdjusting(false);
+                }
+              },
+            },
+          ]
+        );
+        return;
+      }
+    }
+
+    const newAmount = adjustMode === 'add'
+      ? adjustTarget.amount + val
+      : adjustTarget.amount - val;
+
+    const now = new Date().toISOString();
+
+    try {
+      setIsAdjusting(true);
+      await updateTransactionAmountDB(type, adjustTarget.id, newAmount);
+      setTransactions(prev =>
+        prev.map(t =>
+          t.id === adjustTarget.id ? { ...t, amount: newAmount, date: now } : t
+        )
+      );
+      setAdjustTarget(null);
+      setAdjustAmount('');
+    } catch (error) {
+      console.error('Error updating transaction:', error);
+      Alert.alert('Error', 'Failed to update transaction.');
+    } finally {
+      setIsAdjusting(false);
+    }
+  };
+
+  const formatDateTime = (dateString: string): string => {
+    try {
+      const date = new Date(dateString);
+      if (isNaN(date.getTime())) return dateString;
+      const datePart = date.toLocaleDateString('en-US', { 
+        month: 'short', 
+        day: 'numeric',
+        year: 'numeric',
+      });
+      const timePart = date.toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        hour12: true,
+      });
+      return `${datePart} • ${timePart}`;
+    } catch {
+      return dateString;
+    }
   };
 
   const getTotalAmount = (): number => {
@@ -222,7 +279,10 @@ const handleAddMore = async () => {
           {item.description && (
             <Text style={styles.descriptionText}>{item.description}</Text>
           )}
-          <Text style={styles.dateText}>{formatDate(item.date)}</Text>
+          <View style={styles.dateRow}>
+            <Ionicons name="time-outline" size={12} color="rgba(255,255,255,0.4)" />
+            <Text style={styles.dateText}>{formatDateTime(item.date)}</Text>
+          </View>
         </View>
         <View style={styles.amountContainer}>
           <Text style={[
@@ -233,24 +293,33 @@ const handleAddMore = async () => {
           </Text>
         </View>
       </View>
-      <TouchableOpacity
-        style={styles.addMoreIconContainer}
-        onPress={() => { setAddMoreTarget(item); setAddMoreAmount(''); }}
-      >
-        <Ionicons name="add-circle-outline" size={20} color="#FEAE65" />
-      </TouchableOpacity>
-      <TouchableOpacity 
-        style={styles.settleIconContainer} 
-        onPress={() => settleTransaction(item.id, item.person_name)}
-      >
-        <Ionicons name="checkmark-circle-outline" size={20} color="#4CAF50" />
-      </TouchableOpacity>
-      <TouchableOpacity 
-        style={styles.deleteIconContainer} 
-        onPress={() => deleteTransaction(item.id, item.person_name)}
-      >
-        <Ionicons name="trash-outline" size={20} color="#FF6B6B" />
-      </TouchableOpacity>
+      <View style={styles.actionButtonsContainer}>
+        <TouchableOpacity
+          style={styles.actionIconBtn}
+          onPress={() => {
+            setAdjustTarget(item);
+            setAdjustMode('add');
+            setAdjustAmount('');
+          }}
+          hitSlop={6}
+        >
+          <Ionicons name="create-outline" size={20} color="#FEAE65" />
+        </TouchableOpacity>
+        <TouchableOpacity 
+          style={styles.actionIconBtn} 
+          onPress={() => settleTransaction(item.id, item.person_name)}
+          hitSlop={6}
+        >
+          <Ionicons name="checkmark-circle-outline" size={20} color="#4CAF50" />
+        </TouchableOpacity>
+        <TouchableOpacity 
+          style={styles.actionIconBtn} 
+          onPress={() => deleteTransaction(item.id, item.person_name)}
+          hitSlop={6}
+        >
+          <Ionicons name="trash-outline" size={20} color="#FF6B6B" />
+        </TouchableOpacity>
+      </View>
     </View>
   );
 
@@ -356,47 +425,112 @@ const handleAddMore = async () => {
         </Text>
       </TouchableOpacity>
 
-      {/* Add More Modal */}
+      {/* Adjust Balance Modal (Add & Minus) */}
       <Modal
-        visible={addMoreTarget !== null}
+        visible={adjustTarget !== null}
         transparent={true}
         animationType="fade"
-        onRequestClose={() => setAddMoreTarget(null)}
+        onRequestClose={() => setAdjustTarget(null)}
       >
         <View style={styles.modalOverlay}>
           <View style={styles.addMoreModalContent}>
             <Text style={styles.addMoreTitle}>
-              Add more to {addMoreTarget?.person_name}
+              {adjustMode === 'add' ? 'Add to' : 'Deduct from'} {adjustTarget?.person_name}
             </Text>
             <Text style={styles.addMoreCurrent}>
-              Current: ₹{addMoreTarget?.amount.toFixed(2)}
+              Current Balance: ₹{adjustTarget?.amount.toFixed(2)}
             </Text>
+
+            {/* Segmented Switcher for Add / Deduct */}
+            <View style={styles.adjustModeSwitcher}>
+              <TouchableOpacity
+                style={[
+                  styles.adjustModeBtn,
+                  adjustMode === 'add' && styles.adjustModeBtnActiveAdd,
+                ]}
+                onPress={() => setAdjustMode('add')}
+              >
+                <Ionicons
+                  name="add"
+                  size={16}
+                  color={adjustMode === 'add' ? 'white' : '#888'}
+                />
+                <Text
+                  style={[
+                    styles.adjustModeBtnText,
+                    adjustMode === 'add' && styles.adjustModeBtnTextActive,
+                  ]}
+                >
+                  Add More
+                </Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[
+                  styles.adjustModeBtn,
+                  adjustMode === 'subtract' && styles.adjustModeBtnActiveSub,
+                ]}
+                onPress={() => setAdjustMode('subtract')}
+              >
+                <Ionicons
+                  name="remove"
+                  size={16}
+                  color={adjustMode === 'subtract' ? 'white' : '#888'}
+                />
+                <Text
+                  style={[
+                    styles.adjustModeBtnText,
+                    adjustMode === 'subtract' && styles.adjustModeBtnTextActive,
+                  ]}
+                >
+                  Deduct
+                </Text>
+              </TouchableOpacity>
+            </View>
+
             <TextInput
               style={styles.addMoreInput}
-              placeholder="Additional amount (₹)"
+              placeholder={adjustMode === 'add' ? 'Amount to add (₹)' : 'Amount to deduct (₹)'}
               placeholderTextColor="#888"
               keyboardType="numeric"
-              value={addMoreAmount}
-              onChangeText={setAddMoreAmount}
+              value={adjustAmount}
+              onChangeText={setAdjustAmount}
               autoFocus
             />
+
+            {/* Live New Balance Preview */}
+            {parseFloat(adjustAmount) > 0 && adjustTarget && (
+              <Text style={styles.newBalancePreview}>
+                New Balance: ₹
+                {(
+                  adjustMode === 'add'
+                    ? adjustTarget.amount + parseFloat(adjustAmount)
+                    : Math.max(0, adjustTarget.amount - parseFloat(adjustAmount))
+                ).toFixed(2)}
+              </Text>
+            )}
+
             <View style={styles.modalButtonContainer}>
               <TouchableOpacity
                 style={[styles.modalButton, styles.cancelButton]}
-                onPress={() => setAddMoreTarget(null)}
-                disabled={isAddingMore}
+                onPress={() => setAdjustTarget(null)}
+                disabled={isAdjusting}
               >
                 <Text style={styles.cancelButtonText}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
-                style={[styles.modalButton, styles.addButton]}
-                onPress={handleAddMore}
-                disabled={isAddingMore}
+                style={[
+                  styles.modalButton,
+                  adjustMode === 'add' ? styles.addButton : styles.subButton,
+                ]}
+                onPress={handleAdjustBalance}
+                disabled={isAdjusting}
               >
-                {isAddingMore ? (
+                {isAdjusting ? (
                   <ActivityIndicator size="small" color="white" />
                 ) : (
-                  <Text style={styles.modalButtonText}>Add</Text>
+                  <Text style={styles.modalButtonText}>
+                    {adjustMode === 'add' ? 'Add' : 'Deduct'}
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -571,10 +705,15 @@ const styles = StyleSheet.create({
     fontSize: 14,
     marginTop: 2,
   },
+  dateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 4,
+  },
   dateText: {
     color: 'rgba(255,255,255,0.5)',
-    fontSize: 12,
-    marginTop: 4,
+    fontSize: 11,
+    marginLeft: 3,
   },
   amountContainer: {
     alignItems: 'flex-end',
@@ -583,17 +722,14 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     fontSize: 16,
   },
-  addMoreIconContainer: {
-    marginLeft: 15,
-    padding: 5,
-  },
-  deleteIconContainer: {
+  actionButtonsContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
     marginLeft: 8,
-    padding: 5,
+    gap: 4,
   },
-  settleIconContainer: {
-    marginLeft: 8,
-    padding: 5,
+  actionIconBtn: {
+    padding: 3,
   },
   addMoreModalContent: {
     width: '85%',
@@ -614,14 +750,55 @@ const styles = StyleSheet.create({
   addMoreCurrent: {
     fontSize: 14,
     color: '#B0B0B0',
+    marginBottom: 14,
+  },
+  adjustModeSwitcher: {
+    flexDirection: 'row',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    borderRadius: 12,
+    padding: 3,
     marginBottom: 16,
+    width: '100%',
+  },
+  adjustModeBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 8,
+    borderRadius: 9,
+    gap: 4,
+  },
+  adjustModeBtnActiveAdd: {
+    backgroundColor: '#FEAE65',
+  },
+  adjustModeBtnActiveSub: {
+    backgroundColor: '#0ac7b8',
+  },
+  adjustModeBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: '#888',
+  },
+  adjustModeBtnTextActive: {
+    color: '#1E1B2E',
+  },
+  newBalancePreview: {
+    color: 'rgba(255, 255, 255, 0.75)',
+    fontSize: 13,
+    textAlign: 'center',
+    marginBottom: 14,
+    fontWeight: '500',
+  },
+  subButton: {
+    backgroundColor: '#0ac7b8',
   },
   addMoreInput: {
     width: '100%',
     backgroundColor: '#2a2438',
     borderRadius: 12,
     padding: 15,
-    marginBottom: 16,
+    marginBottom: 14,
     fontSize: 18,
     color: 'white',
     textAlign: 'center',

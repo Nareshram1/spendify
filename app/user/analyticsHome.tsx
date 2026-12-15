@@ -11,7 +11,6 @@ import {
   GestureResponderEvent,
 } from 'react-native';
 import DatePicker from 'react-native-modern-datepicker';
-import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { getValueFor } from '@/utils/secureStore';
 import { router } from 'expo-router';
 import { Feather, Ionicons, MaterialIcons } from '@expo/vector-icons'; // Import MaterialIcons for the aggregation icon
@@ -21,10 +20,16 @@ import IndividualExpensesModal from '../components/IndividualExpensesModal';
 import {
   ExpenseService,
   UserService,
+  loadStoredCategories,
   type AggregatedExpense,
   type Expense,
   type FetchExpensesForDateResult,
 } from '@/utils/database';
+import {
+  getUpcomingRecurringExpensesForMonth,
+  processRecurringExpenses,
+} from '@/utils/recurringExpenseProcessor';
+import { type UpcomingRecurringItem } from '@/utils/recurringExpenseTypes';
 
 interface AnalyticsProp {
   refresh: boolean;
@@ -46,6 +51,11 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
   const [monthExpense, setMonthExpense] = useState<number>(0);
   const [remainingBudget, setRemainingBudget] = useState(0);
   const [isOverBudget, setIsOverBudget] = useState(false);
+  const [upcomingRecurringTotal, setUpcomingRecurringTotal] = useState<number>(0);
+  const [upcomingRecurringItems, setUpcomingRecurringItems] = useState<UpcomingRecurringItem[]>([]);
+  const [projectedRemainingBudget, setProjectedRemainingBudget] = useState<number>(0);
+  const [isProjectedOverBudget, setIsProjectedOverBudget] = useState<boolean>(false);
+  const [categories, setCategories] = useState<{ id: string | number; name: string }[]>([]);
   const [date, setDate] = useState<string>(() => {
     const istOffset = 5.5 * 60 * 60000;
     return new Date(new Date().getTime() + istOffset).toISOString().split('T')[0];
@@ -102,14 +112,43 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
   // --- Consolidated Data Fetching Function ---
   const fetchData = useCallback(async () => {
     if (userID) {
+      // 1. Process any due recurring expenses first
+      try {
+        await processRecurringExpenses(userID);
+      } catch (err) {
+        console.warn('Error processing recurring expenses:', err);
+      }
+
+      // 2. Fetch daily expenses
       const result: FetchExpensesForDateResult = await fetchExpensesForDate(date);
       setAggregatedExpenses(result.expenses);
       setTotalDailyExpense(result.total);
 
+      // 3. Fetch monthly expenses
       const totalMonthExpense = await fetchTotalExpenseForMonth();
       setMonthExpense(totalMonthExpense);
 
+      // 4. Fetch budget
       await getUserBudget();
+
+      // 5. Fetch upcoming recurring expenses for current month
+      try {
+        const upcoming = await getUpcomingRecurringExpensesForMonth(userID);
+        setUpcomingRecurringTotal(upcoming.totalUpcoming);
+        setUpcomingRecurringItems(upcoming.items);
+      } catch (err) {
+        console.warn('Error fetching upcoming recurring expenses:', err);
+      }
+
+      // 6. Load categories for category name mapping
+      try {
+        const storedCats = await loadStoredCategories();
+        if (storedCats) {
+          setCategories(storedCats);
+        }
+      } catch (err) {
+        console.warn('Error loading categories:', err);
+      }
     }
   }, [userID, date, fetchExpensesForDate, fetchTotalExpenseForMonth, getUserBudget]);
 
@@ -123,7 +162,11 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
     const calculatedRemainingBudget = budget - monthExpense;
     setRemainingBudget(calculatedRemainingBudget);
     setIsOverBudget(calculatedRemainingBudget < 0);
-  }, [budget, monthExpense]);
+
+    const calculatedProjected = budget - (monthExpense + upcomingRecurringTotal);
+    setProjectedRemainingBudget(calculatedProjected);
+    setIsProjectedOverBudget(calculatedProjected < 0);
+  }, [budget, monthExpense, upcomingRecurringTotal]);
 
   // --- Handlers ---
   const handleCloseIndividualExpensesModal = () => {
@@ -149,16 +192,24 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
     }
   };
 
+  const spentPercent = budget > 0 ? Math.min((monthExpense / budget) * 100, 100) : 0;
+  const totalCommittedPercent = budget > 0
+    ? Math.min(((monthExpense + upcomingRecurringTotal) / budget) * 100, 100)
+    : 0;
+  const upcomingPercent = Math.max(0, totalCommittedPercent - spentPercent);
+
   return (
-    <SafeAreaProvider style={styles.safeArea}>
+    <View style={styles.safeArea}>
       {/* Header */}
       <View style={styles.header}>
         <Pressable onPress={() => setIsBudgetPickerModalVisible(true)}>
           <View>
-            <View style={{flexDirection:'row', gap:5, alignItems:'center', justifyContent:'center'}}>
-            <Text style={styles.headerTitle}>Budget Remaining</Text>
-            <Ionicons name="information-circle-outline" size={18} color="#0ac7b8" />
+            <View style={styles.budgetHeaderTitleRow}>
+              <Text style={styles.headerTitle}>Budget Remaining</Text>
+              <Ionicons name="information-circle-outline" size={17} color="#0ac7b8" />
             </View>
+
+            {/* Current Remaining Budget */}
             <Text
               style={[
                 styles.budgetInfoValue,
@@ -168,19 +219,86 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
               ₹{Math.abs(remainingBudget).toFixed(2)}
               {isOverBudget ? ' Over' : ' Left'}
             </Text>
+
+            {/* Upcoming Recurring Indicator */}
+            {upcomingRecurringTotal > 0 && (
+              <View style={styles.projectedBudgetBadge}>
+                <MaterialIcons
+                  name="autorenew"
+                  size={12}
+                  color={isProjectedOverBudget ? '#FF8E53' : 'rgba(255,255,255,0.75)'}
+                />
+                <Text
+                  style={[
+                    styles.projectedBudgetText,
+                    isProjectedOverBudget && styles.projectedBudgetOverText,
+                  ]}
+                >
+                  ~₹{Math.abs(projectedRemainingBudget).toFixed(0)}{' '}
+                  {isProjectedOverBudget ? 'over' : 'left'} after recurring
+                </Text>
+              </View>
+            )}
+
+            {/* Progress Bar with Solid Fill & Recurring Pseudo-Fill */}
             {budget > 0 && (
               <View style={styles.progressBarContainer}>
+                {/* 1. Solid fill for already logged expenses */}
                 <View
                   style={[
                     styles.progressBarFill,
                     {
-                      width: `${Math.min((monthExpense / budget) * 100, 100)}%` as any,
+                      width: `${spentPercent}%` as any,
                       backgroundColor: isOverBudget ? '#FF6B6B' : '#0ac7b8',
                     },
                   ]}
                 />
+                {/* 2. Pseudo-fill for upcoming recurring expenses */}
+                {upcomingPercent > 0 && (
+                  <View
+                    style={[
+                      styles.progressBarPseudoFill,
+                      {
+                        width: `${upcomingPercent}%` as any,
+                        backgroundColor: isProjectedOverBudget
+                          ? 'rgba(255, 142, 83, 0.75)'
+                          : 'rgba(10, 199, 184, 0.45)',
+                      },
+                    ]}
+                  />
+                )}
               </View>
             )}
+
+            {/* Progress Bar Legend when upcoming recurring exists */}
+            {/* {budget > 0 && upcomingRecurringTotal > 0 && (
+              <View style={styles.progressLegendRow}>
+                <View style={styles.progressLegendItem}>
+                  <View
+                    style={[
+                      styles.progressLegendDot,
+                      { backgroundColor: isOverBudget ? '#FF6B6B' : '#0ac7b8' },
+                    ]}
+                  />
+                  <Text style={styles.progressLegendText}>Spent</Text>
+                </View>
+                <View style={styles.progressLegendItem}>
+                  <View
+                    style={[
+                      styles.progressLegendDot,
+                      {
+                        backgroundColor: isProjectedOverBudget
+                          ? 'rgba(255, 142, 83, 0.85)'
+                          : 'rgba(10, 199, 184, 0.65)',
+                      },
+                    ]}
+                  />
+                  <Text style={styles.progressLegendText}>
+                    Recurring (₹{upcomingRecurringTotal.toFixed(0)})
+                  </Text>
+                </View>
+              </View>
+            )} */}
           </View>
         </Pressable>
         <Pressable
@@ -230,6 +348,10 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
         onClose={() => setIsBudgetPickerModalVisible(false)}
         currentBudget={budget}
         onSaveBudget={handleSaveBudget}
+        monthExpense={monthExpense}
+        upcomingRecurring={upcomingRecurringTotal}
+        upcomingItems={upcomingRecurringItems}
+        categories={categories}
       />
 
       {/* Individual Expenses Modal - NEW */}
@@ -262,12 +384,12 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
             style={styles.listItem}
           >
             <View style={styles.itemCategoryContainer}>
-              <Text style={styles.itemText}>
+              <Text style={styles.itemCategoryText} numberOfLines={1}>
                 {item.category ?? 'Unknown'}
-                </Text>
-                {item.individualExpenses && item.individualExpenses.length > 1 && (
-                  <MaterialIcons name="layers" size={16} color="rgba(255,255,255,0.7)" style={styles.aggregatedIcon} />
-                )}
+              </Text>
+              {item.individualExpenses && item.individualExpenses.length > 1 && (
+                <MaterialIcons name="layers" size={16} color="rgba(255,255,255,0.7)" style={styles.aggregatedIcon} />
+              )}
             </View>
             <Text style={styles.itemText}>₹{item.totalAmount.toFixed(2)}</Text>
           </TouchableOpacity>
@@ -283,7 +405,7 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
         )}
         contentContainerStyle={styles.listContainer}
       />
-    </SafeAreaProvider>
+    </View>
   );
 };
 
@@ -311,6 +433,32 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.7)',
     fontSize: 16,
     marginBottom: 5,
+  },
+  budgetHeaderTitleRow: {
+    flexDirection: 'row',
+    gap: 5,
+    alignItems: 'center',
+    marginBottom: 4,
+  },
+  projectedBudgetBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 3,
+    marginBottom: 2,
+    alignSelf: 'flex-start',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+    borderRadius: 6,
+  },
+  projectedBudgetText: {
+    fontSize: 11,
+    color: 'rgba(255, 255, 255, 0.75)',
+    fontWeight: '500',
+  },
+  projectedBudgetOverText: {
+    color: '#FFB890',
   },
   budgetInfoValue: {
     fontSize: 20,
@@ -382,6 +530,7 @@ const styles = StyleSheet.create({
   },
   listContainer: {
     paddingHorizontal: 5,
+    paddingBottom: 16,
   },
   listHeader: {
     flexDirection: 'row',
@@ -409,29 +558,64 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     flex: 1,
-    justifyContent: 'center', // Center the text and icon
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 8,
   },
-  itemText: {
-    flex: 1, // Removed flex: 1 from here to allow icon to sit next to text
+  itemCategoryText: {
+    flexShrink: 1,
     textAlign: 'center',
     color: 'white',
-    fontFamily:'InterRegular',
+    fontFamily: 'InterRegular',
+    fontSize: 15,
+  },
+  itemText: {
+    flex: 1,
+    textAlign: 'center',
+    color: 'white',
+    fontFamily: 'InterRegular',
     fontSize: 15,
   },
   aggregatedIcon: {
     // marginHorizontal:2,
   },
   progressBarContainer: {
-    height: 5,
+    height: 6,
     backgroundColor: 'rgba(255,255,255,0.15)',
     borderRadius: 3,
-    marginTop: 7,
-    width: 150,
+    marginTop: 6,
+    width: 170,
     overflow: 'hidden',
+    flexDirection: 'row',
   },
   progressBarFill: {
-    height: 5,
+    height: 6,
     borderRadius: 3,
+  },
+  progressBarPseudoFill: {
+    height: 6,
+    borderLeftWidth: 1,
+    borderLeftColor: 'rgba(23, 18, 35, 0.6)',
+  },
+  progressLegendRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 4,
+  },
+  progressLegendItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  progressLegendDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  progressLegendText: {
+    fontSize: 10,
+    color: 'rgba(255, 255, 255, 0.55)',
   },
   footer: {
     marginTop: 10,

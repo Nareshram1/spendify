@@ -1,0 +1,285 @@
+import React, { useState } from 'react';
+import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import Svg, { Circle, G } from 'react-native-svg';
+import { Ionicons } from '@expo/vector-icons';
+
+export interface CategorySlice {
+  name: string;
+  amount: number;
+  color: string;
+}
+
+interface CategoryBreakdownChartProps {
+  categories: CategorySlice[];
+  totalSum: number;
+}
+
+const MAX_VISIBLE_DEFAULT = 5;
+const DONUT_SIZE = 168;
+const STROKE_WIDTH = 22;
+const RADIUS = (DONUT_SIZE - STROKE_WIDTH) / 2;
+const CIRCUMFERENCE = 2 * Math.PI * RADIUS;
+const OTHERS_COLOR = '#6E6A86';
+
+const formatCurrency = (value: number) =>
+  `₹${value.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
+const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
+  categories,
+  totalSum,
+}) => {
+  const [expanded, setExpanded] = useState(false);
+
+  const sorted = [...categories]
+    .filter((item) => item.amount > 0)
+    .sort((a, b) => b.amount - a.amount);
+
+  if (sorted.length === 0 || totalSum <= 0) {
+    return null;
+  }
+
+  // Group tail categories into "Others" on the donut so slices stay readable
+  const donutSlices: CategorySlice[] =
+    sorted.length > 6
+      ? [
+          ...sorted.slice(0, 5),
+          {
+            name: 'Others',
+            amount: sorted.slice(5).reduce((sum, item) => sum + item.amount, 0),
+            color: OTHERS_COLOR,
+          },
+        ]
+      : sorted;
+
+  const hasMore = sorted.length > MAX_VISIBLE_DEFAULT;
+  const visibleRows = expanded ? sorted : sorted.slice(0, MAX_VISIBLE_DEFAULT);
+  const hiddenCount = sorted.length - MAX_VISIBLE_DEFAULT;
+  const hiddenSum = sorted
+    .slice(MAX_VISIBLE_DEFAULT)
+    .reduce((sum, item) => sum + item.amount, 0);
+
+  const gap = donutSlices.length > 1 ? 3 : 0;
+  let cumulativeLength = 0;
+
+  return (
+    <View style={styles.wrapper}>
+      {/* Modern SVG Donut with Center Total */}
+      <View style={styles.donutContainer}>
+        <Svg width={DONUT_SIZE} height={DONUT_SIZE}>
+          <G rotation="-90" origin={`${DONUT_SIZE / 2}, ${DONUT_SIZE / 2}`}>
+            <Circle
+              cx={DONUT_SIZE / 2}
+              cy={DONUT_SIZE / 2}
+              r={RADIUS}
+              stroke="#262138"
+              strokeWidth={STROKE_WIDTH}
+              fill="transparent"
+            />
+            {donutSlices.map((slice, index) => {
+              const rawLength = (slice.amount / totalSum) * CIRCUMFERENCE;
+              const segmentLength = Math.max(0, rawLength - gap);
+              const dashOffset = -cumulativeLength;
+              cumulativeLength += rawLength;
+
+              if (segmentLength <= 0) return null;
+
+              return (
+                <Circle
+                  key={`${slice.name}-${index}`}
+                  cx={DONUT_SIZE / 2}
+                  cy={DONUT_SIZE / 2}
+                  r={RADIUS}
+                  stroke={slice.color}
+                  strokeWidth={STROKE_WIDTH}
+                  strokeDasharray={`${segmentLength} ${CIRCUMFERENCE}`}
+                  strokeDashoffset={dashOffset}
+                  strokeLinecap="butt"
+                  fill="transparent"
+                />
+              );
+            })}
+          </G>
+        </Svg>
+        <View style={styles.centerOverlay} pointerEvents="none">
+          <Text style={styles.centerLabel}>TOTAL</Text>
+          <Text style={styles.centerAmount} numberOfLines={1} adjustsFontSizeToFit>
+            {formatCurrency(totalSum)}
+          </Text>
+          <Text style={styles.centerSub}>
+            {sorted.length} {sorted.length === 1 ? 'category' : 'categories'}
+          </Text>
+        </View>
+      </View>
+
+      {/* Compact Ranked Progress Bars */}
+      <View style={styles.listContainer}>
+        {visibleRows.map((item, index) => {
+          const pct = (item.amount / totalSum) * 100;
+          return (
+            <View key={`${item.name}-${index}`} style={styles.row}>
+              <View style={styles.rowHeader}>
+                <View style={styles.rowLeft}>
+                  <View style={[styles.dot, { backgroundColor: item.color }]} />
+                  <Text style={styles.categoryName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                </View>
+                <View style={styles.rowRight}>
+                  <Text style={styles.amountText}>{formatCurrency(item.amount)}</Text>
+                  <Text style={styles.pctText}>{pct.toFixed(1)}%</Text>
+                </View>
+              </View>
+              <View style={styles.barTrack}>
+                <View
+                  style={[
+                    styles.barFill,
+                    {
+                      width: `${Math.max(pct, 2)}%`,
+                      backgroundColor: item.color,
+                    },
+                  ]}
+                />
+              </View>
+            </View>
+          );
+        })}
+
+        {hasMore && (
+          <TouchableOpacity
+            style={styles.toggleBtn}
+            onPress={() => setExpanded((prev) => !prev)}
+            activeOpacity={0.75}
+          >
+            <Text style={styles.toggleBtnText}>
+              {expanded
+                ? 'Show less'
+                : `Show ${hiddenCount} more (${formatCurrency(hiddenSum)})`}
+            </Text>
+            <Ionicons
+              name={expanded ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color="#C8BFFF"
+            />
+          </TouchableOpacity>
+        )}
+      </View>
+    </View>
+  );
+};
+
+export default CategoryBreakdownChart;
+
+const styles = StyleSheet.create({
+  wrapper: {
+    width: '100%',
+    alignItems: 'center',
+  },
+  donutContainer: {
+    width: DONUT_SIZE,
+    height: DONUT_SIZE,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginVertical: 8,
+  },
+  centerOverlay: {
+    position: 'absolute',
+    width: DONUT_SIZE - STROKE_WIDTH * 2 - 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  centerLabel: {
+    color: '#9E99B8',
+    fontSize: 10,
+    letterSpacing: 1.2,
+    fontFamily: 'InterSemiBold',
+  },
+  centerAmount: {
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontFamily: 'InterBold',
+    marginTop: 2,
+  },
+  centerSub: {
+    color: '#9E99B8',
+    fontSize: 11,
+    fontFamily: 'InterSemiBold',
+    marginTop: 2,
+  },
+  listContainer: {
+    width: '100%',
+    marginTop: 14,
+    gap: 10,
+  },
+  row: {
+    backgroundColor: '#211B33',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  rowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 7,
+  },
+  rowLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 10,
+  },
+  dot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginRight: 8,
+  },
+  categoryName: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontFamily: 'InterSemiBold',
+    flexShrink: 1,
+  },
+  rowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  amountText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontFamily: 'InterBold',
+  },
+  pctText: {
+    color: '#A7A2C2',
+    fontSize: 12,
+    fontFamily: 'InterSemiBold',
+    minWidth: 42,
+    textAlign: 'right',
+  },
+  barTrack: {
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#312A4A',
+    overflow: 'hidden',
+  },
+  barFill: {
+    height: '100%',
+    borderRadius: 3,
+  },
+  toggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#28213D',
+    marginTop: 2,
+  },
+  toggleBtnText: {
+    color: '#C8BFFF',
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
+  },
+});

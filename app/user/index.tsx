@@ -28,40 +28,48 @@ const MainPage = () => {
   const [analyticsRefreshTrigger, setAnalyticsRefreshTrigger] = useState(false);
 
   async function BootPlaySound() {
-    // 1) Create the Sound object (but don’t start “stop” immediately).
-    const { sound } = await Audio.Sound.createAsync(
-      require('../../assets/audio/booting.mp3'),
-      { shouldPlay: true } // start playing as soon as it’s loaded
-    );
-    //@ts-ignore
-    setSound(sound); // so your cleanup-effect can still unload it if needed
-
-    // 2) Register a status-update listener. As soon as didJustFinish === true,
-    //    we unload the sound so it frees memory.
-    sound.setOnPlaybackStatusUpdate((status) => {
+    try {
+      // 1) Create the Sound object (but don’t start “stop” immediately).
+      const { sound } = await Audio.Sound.createAsync(
+        require('../../assets/audio/booting.mp3'),
+        { shouldPlay: true } // start playing as soon as it’s loaded
+      );
       //@ts-ignore
-      if (status.didJustFinish) {
-        sound.unloadAsync();
-      }
-    });
+      setSound(sound); // so your cleanup-effect can still unload it if needed
+
+      // 2) Register a status-update listener. As soon as didJustFinish === true,
+      //    we unload the sound so it frees memory.
+      sound.setOnPlaybackStatusUpdate((status) => {
+        //@ts-ignore
+        if (status.didJustFinish) {
+          sound.unloadAsync();
+        }
+      });
+    } catch (error) {
+      console.log('Error playing boot sound:', error);
+    }
   }
 
 
   async function SuccessPlaySound() {
-    // Same pattern: create + auto‐play
-    const { sound } = await Audio.Sound.createAsync(
-      require('../../assets/audio/success.mp3'),
-      { shouldPlay: true }
-    );
-    //@ts-ignore
-    setSound(sound);
-
-    sound.setOnPlaybackStatusUpdate((status) => {
+    try {
+      // Same pattern: create + auto‐play
+      const { sound } = await Audio.Sound.createAsync(
+        require('../../assets/audio/success.mp3'),
+        { shouldPlay: true }
+      );
       //@ts-ignore
-      if (status.didJustFinish) {
-        sound.unloadAsync();
-      }
-    });
+      setSound(sound);
+
+      sound.setOnPlaybackStatusUpdate((status) => {
+        //@ts-ignore
+        if (status.didJustFinish) {
+          sound.unloadAsync();
+        }
+      });
+    } catch (error) {
+      console.log('Error playing success sound:', error);
+    }
   }
 
   useEffect(() => {

@@ -1,14 +1,15 @@
 // ChartDisplay.tsx
 import React from 'react';
-import { View, Text, StyleSheet, Dimensions, ActivityIndicator, ScrollView, TouchableOpacity } from 'react-native';
-import { PieChart, LineChart } from 'react-native-chart-kit';
+import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
+import CategoryBreakdownChart from './CategoryBreakdownChart';
+import SpendingDynamicsChart, { DynamicsPoint } from './SpendingDynamicsChart';
 
 interface ChartDisplayProps {
   loading: boolean;
   isPieData: boolean;
   data: {
     pieData?: { name: string; amount: number; color: string; legendFontColor: string; legendFontSize: number; }[];
-    lineData?: { labels: string[]; datasets: { data: number[] }[] };
+    dynamicsData?: DynamicsPoint[];
     totalSum: number;
   };
   selectOptions: string;
@@ -16,31 +17,7 @@ interface ChartDisplayProps {
   setChartType: (type: 'pie' | 'line') => void;
 }
 
-const LegendItem = ({ label, color }: { label: string, color: string }) => (
-  <View style={[styles.legendItem, { backgroundColor: color + '20' }]}>
-    <View style={[styles.legendDot, { backgroundColor: color }]} />
-    <Text style={styles.legendText}>{label}</Text>
-  </View>
-);
-
 const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, selectOptions, chartType, setChartType }) => {
-  const renderLegend = () => {
-    // Ensure data.pieData exists and is an array before sorting
-    const sortedPieData = data.pieData ? [...data.pieData].sort((a, b) => b.amount - a.amount) : [];
-
-    return (
-      <ScrollView horizontal style={styles.legendContainer}>
-        {sortedPieData.map((item: any, index: number) => (
-          <LegendItem
-            key={index}
-            color={item.color}
-            // Keep the full detailed label for the legend
-            label={`${item.name}: ₹${item.amount.toFixed(0)} (${((item.amount / data.totalSum) * 100).toFixed(2)}%)`}
-          />
-        ))}
-      </ScrollView>
-    );
-  };
 
   const chartConfig = {
     backgroundColor: '#171223',
@@ -85,52 +62,27 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
                 <>
                   <Text style={styles.chartTitle}>Category wise expense</Text>
                   {data.pieData && data.pieData.length > 0 ? (
-                    <PieChart
-                      // **THIS IS THE KEY CHANGE:**
-                      // Map over the pieData to shorten the 'name' property
-                      // This 'name' is what gets displayed directly on the pie slices.
-                      data={data.pieData.map(item => ({
-                        ...item,
-                        // Option 1: Just the category name (most concise)
-                        name: item.name,
-                        // Option 2: Category name + percentage (if space allows and useful)
-                        // name: `${item.name} (${((item.amount / data.totalSum) * 100).toFixed(0)}%)`,
-                        // Option 3: Shorten long names if they still squash
-                        // name: item.name.length > 10 ? `${item.name.substring(0, 7)}...` : item.name,
-                      }))}
-                      width={Dimensions.get('window').width - 32}
-                      height={250}
-                      chartConfig={chartConfig}
-                      accessor="amount"
-                      backgroundColor="transparent"
-                      paddingLeft="15"
-                      absolute // Keeps labels outside slices if space is an issue, but inside if possible
-                      // You can also consider setting a fixed legendFontSize in chartConfig if you want to explicitly control it
-                      // but for on-slice labels, `react-native-chart-kit` manages it based on space.
+                    <CategoryBreakdownChart
+                      categories={data.pieData}
+                      totalSum={data.totalSum}
                     />
                   ) : (
                     <View style={styles.noDataContainer}>
-                      <Text style={styles.noDataText}>No pie chart data available.</Text>
+                      <Text style={styles.noDataText}>No category data available.</Text>
                     </View>
                   )}
-                  <Text style={styles.totalExpense}>Total Expense: ₹{data.totalSum.toFixed(0)}</Text>
-                  {renderLegend()}
                 </>
               ) : (
                 <>
-                  <Text style={styles.chartTitle}>Spending Dynamics Over Time</Text>
-                  {data.lineData && data.lineData.labels.length > 0 && data.lineData.datasets[0].data.length > 0 ? (
-                    <LineChart
-                      data={data.lineData}
-                      width={Dimensions.get('window').width - 32}
-                      height={250}
-                      chartConfig={chartConfig}
-                      bezier
-                      // style={{ marginLeft: -20, marginRight: -20 }} // Uncomment if line chart labels overlap
+                  <Text style={styles.chartTitle}>Spending Dynamics</Text>
+                  {data.dynamicsData && data.dynamicsData.length > 0 ? (
+                    <SpendingDynamicsChart
+                      points={data.dynamicsData}
+                      period={selectOptions}
                     />
                   ) : (
                     <View style={styles.noDataContainer}>
-                      <Text style={styles.noDataText}>No line chart data available.</Text>
+                      <Text style={styles.noDataText}>No spending dynamics available.</Text>
                     </View>
                   )}
                 </>
@@ -208,26 +160,40 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   legendContainer: {
-    marginTop: 20,
-    maxHeight: 100,
+    marginTop: 16,
+    width: '100%',
+    gap: 8,
   },
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     borderRadius: 10,
-    marginRight: 10,
+    width: '100%',
+  },
+  legendLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    marginRight: 12,
   },
   legendDot: {
     width: 12,
     height: 12,
     borderRadius: 6,
-    marginRight: 8,
+    marginRight: 10,
+  },
+  legendName: {
+    color: 'white',
+    fontSize: 15,
+    fontFamily: 'InterSemiBold',
+    flexShrink: 1,
   },
   legendText: {
     color: 'white',
-    fontSize: 15,
+    fontSize: 14,
     fontFamily: 'InterSemiBold',
   },
   chartText: {

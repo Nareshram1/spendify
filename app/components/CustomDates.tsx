@@ -1,9 +1,9 @@
 import React, { useState } from 'react';
-import { StyleSheet, View, Text, Pressable, Dimensions, ActivityIndicator } from 'react-native';
+import { StyleSheet, View, Text, Pressable, ActivityIndicator, ScrollView } from 'react-native';
 import DatePickerModal from './DatePickerModal';
 import { fetchExpensesBetweenDates } from '@/utils/database';
-import { PieChart } from 'react-native-chart-kit';
 import { MaterialIcons } from '@expo/vector-icons';
+import CategoryBreakdownChart from './CategoryBreakdownChart';
 
 const CustomDate = ({ userID }: { userID: string }) => {
     const [isLoading, setIsLoading] = useState(false);
@@ -104,7 +104,7 @@ const CustomDate = ({ userID }: { userID: string }) => {
     };
 
     return (
-        <View style={styles.container}>
+        <ScrollView style={styles.container} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
             <View style={styles.header}>
                 <Text style={styles.headerSubtitle}>Select date range to analyze expenses</Text>
             </View>
@@ -160,28 +160,10 @@ const CustomDate = ({ userID }: { userID: string }) => {
 
             <View style={styles.chartContainer}>
                 {showPie ? (
-                    <>
-                        <PieChart
-                            data={data}
-                            width={Dimensions.get('window').width - 32}
-                            height={220}
-                            chartConfig={{
-                                backgroundColor: '#171223',
-                                backgroundGradientFrom: '#171223',
-                                backgroundGradientTo: '#171223',
-                                color: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-                                labelColor: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-                            }}
-                            accessor="amount"
-                            backgroundColor="transparent"
-                            paddingLeft="15"
-                            absolute
-                        />
-                        <View style={styles.totalContainer}>
-                            <Text style={styles.totalLabel}>Total Expenses</Text>
-                            <Text style={styles.totalAmount}>₹{total.toLocaleString('en-IN', { maximumFractionDigits: 2 })}</Text>
-                        </View>
-                    </>
+                    <CategoryBreakdownChart
+                        categories={Array.isArray(data) ? data : []}
+                        totalSum={total}
+                    />
                 ) : (
                     <View style={styles.emptyState}>
                         <MaterialIcons name="pie-chart" size={48} color="#666" />
@@ -189,7 +171,7 @@ const CustomDate = ({ userID }: { userID: string }) => {
                     </View>
                 )}
             </View>
-        </View>
+        </ScrollView>
     );
 };
 
@@ -197,7 +179,10 @@ const styles = StyleSheet.create({
     container: {
         flex: 1,
         backgroundColor: '#171223',
+    },
+    scrollContent: {
         padding: 16,
+        paddingBottom: 32,
     },
     header: {
         marginBottom: 24,
@@ -282,6 +267,43 @@ const styles = StyleSheet.create({
         color: '#666666',
         fontSize: 16,
         textAlign: 'center',
+    },
+    legendContainer: {
+        marginTop: 20,
+        width: '100%',
+        gap: 8,
+    },
+    legendItem: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        paddingHorizontal: 14,
+        paddingVertical: 10,
+        borderRadius: 10,
+        width: '100%',
+    },
+    legendLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flex: 1,
+        marginRight: 12,
+    },
+    legendDot: {
+        width: 12,
+        height: 12,
+        borderRadius: 6,
+        marginRight: 10,
+    },
+    legendName: {
+        color: '#FFFFFF',
+        fontSize: 15,
+        fontWeight: '600',
+        flexShrink: 1,
+    },
+    legendValue: {
+        color: '#FFFFFF',
+        fontSize: 14,
+        fontWeight: '600',
     },
 });
 

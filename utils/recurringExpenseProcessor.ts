@@ -3,7 +3,7 @@
  * Core logic for calculating due dates and creating expenses from recurring templates
  */
 
-import { RecurringExpense, ProcessingResult } from './recurringExpenseTypes';
+import { RecurringExpense, ProcessingResult, UpcomingRecurringItem, UpcomingRecurringSummary } from './recurringExpenseTypes';
 import { getActiveRecurringExpenses, updateRecurringExpense } from './recurringExpenseDB';
 import { ExpenseService } from './database';
 
@@ -330,3 +330,92 @@ export const getNextDueDateString = (expense: RecurringExpense): string => {
         });
     }
 };
+
+/**
+ * Calculates upcoming recurring expenses for a given month that have NOT been logged/created yet.
+ * 
+ * @param userId - The user's ID
+ * @param referenceDate - The reference date (defaults to current date). Used to determine the target month and identify occurrences strictly in the future.
+ * @returns Summary containing total upcoming amount and list of individual upcoming items.
+ */
+export const getUpcomingRecurringExpensesForMonth = async (
+    userId: string,
+    referenceDate: Date = new Date()
+): Promise<UpcomingRecurringSummary> => {
+    try {
+        const recurringExpenses = await getActiveRecurringExpenses(userId);
+        const items: UpcomingRecurringItem[] = [];
+
+        // Reference point: occurrences must be strictly after the current day (relative to referenceDate)
+        const todayEnd = new Date(referenceDate);
+        todayEnd.setHours(23, 59, 59, 999);
+
+        const year = referenceDate.getFullYear();
+        const month = referenceDate.getMonth();
+        // End of the target month: last day of month at 23:59:59.999
+        const endOfMonth = new Date(year, month + 1, 0, 23, 59, 59, 999);
+
+        // If today is past the end of the month, no upcoming expenses for this month
+        if (todayEnd > endOfMonth) {
+            return { totalUpcoming: 0, items: [] };
+        }
+
+        for (const expense of recurringExpenses) {
+            if (!expense.is_active) continue;
+
+            let nextDate = expense.next_due_date
+                ? new Date(expense.next_due_date)
+                : new Date(expense.start_date);
+
+            let occurrencesCount = expense.occurrences_created || 0;
+            const maxOccurrences = expense.occurrence_count;
+            const endDate = expense.end_date ? new Date(expense.end_date) : null;
+
+            // Safety cap: at most 60 projections per recurring expense
+            const MAX_PROJECTIONS = 60;
+            let count = 0;
+
+            while (nextDate <= endOfMonth && count < MAX_PROJECTIONS) {
+                count++;
+
+                // Check end condition
+                if (expense.end_condition === 'on_date' && endDate && nextDate > endDate) {
+                    break;
+                }
+                if (
+                    expense.end_condition === 'after_occurrences' &&
+                    maxOccurrences !== undefined &&
+                    occurrencesCount >= maxOccurrences
+                ) {
+                    break;
+                }
+
+                // If this occurrence is strictly in the future (after today) and within this month
+                if (nextDate > todayEnd && nextDate <= endOfMonth) {
+                    items.push({
+                        id: expense.id,
+                        description: expense.description || 'Recurring Expense',
+                        amount: expense.amount,
+                        category_id: expense.category_id,
+                        dueDate: nextDate.toISOString(),
+                    });
+                    occurrencesCount++;
+                }
+
+                // Advance to next due date
+                nextDate = calculateNextDueDate(nextDate, expense);
+            }
+        }
+
+        const totalUpcoming = items.reduce((sum, item) => sum + item.amount, 0);
+
+        return {
+            totalUpcoming,
+            items: items.sort((a, b) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime()),
+        };
+    } catch (error) {
+        console.error('Error calculating upcoming recurring expenses for month:', error);
+        return { totalUpcoming: 0, items: [] };
+    }
+};
+

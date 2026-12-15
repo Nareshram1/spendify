@@ -2,10 +2,15 @@
   "expo": {
     "name": "spendify",
     "slug": "spendify",
-    "version": "3.2.0",
+    "version": "3.2.3",
     "orientation": "portrait",
     "icon": "./assets/images/playstore.png",
     "scheme": "spendify",
+    "assetBundlePatterns": [
+      "assets/audio/*",
+      "assets/fonts/*",
+      "assets/images/*"
+    ],
     "userInterfaceStyle": "automatic",
     "splash": {
       "image": "./assets/images/splash2.png",

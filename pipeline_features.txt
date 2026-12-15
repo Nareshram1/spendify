@@ -1,0 +1,3 @@
+[COMPLETED] 1. Recurring expense later date should pseudo fill monthly budget
+[COMPLETED] 2. lent: only add is there need minus as well, plus last updated date & time
+[COMPLETED] 3. add optional description on expense, minimal add-category redesign

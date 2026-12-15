@@ -1,7 +1,6 @@
-import React, { useMemo, useRef, useState, useEffect, useCallback } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, FlatList, Pressable, Button, Modal, BackHandler, Alert, ActivityIndicator } from 'react-native';
-import BottomSheet from '@gorhom/bottom-sheet';
-import { GestureHandlerRootView, ScrollView } from 'react-native-gesture-handler';
+import React, { useState, useEffect, useCallback } from 'react';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, Pressable, Modal, BackHandler, Alert, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import DraggableFlatList, { ScaleDecorator } from 'react-native-draggable-flatlist';
 import {
   getCategoriesForUser,
@@ -9,31 +8,30 @@ import {
   addExpense,
   deleteExpensesByCategory,
   deleteCategory,
+  renameCategory,
+  fetchAndSaveCategories,
 } from '../../utils/database';
 import { deleteValueFor, getValueFor, save } from '../../utils/secureStore';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, Feather, MaterialIcons } from '@expo/vector-icons';
 import DatePicker from 'react-native-modern-datepicker';
 import { Audio } from 'expo-av';
 import Analytics from './analyticsHome';
 import AppBar from './appBar';
+import AppTutorialModal from '../components/AppTutorialModal';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
-
 type Category = {
   id: number;
   name: string;
   user_id: string;
 };
-
 interface UserPageProp {
   userID: string,
-  toggleScroll: (value: boolean) => void
+  toggleScroll: (value: boolean) => void;
 }
-
 const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   const [sound, setSound] = useState();
-  const snapPoints = useMemo(() => ['25%', '90%'], []); // Increased height for better UX
-  const bottomSheetRef = useRef<BottomSheet>(null);
   const [isBottomSheetOpen, setIsBottomSheetOpen] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
   const [newCategory, setNewCategory] = useState('');
@@ -42,28 +40,32 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   const [amount, setAmount] = useState('');
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState<boolean | any>(false);
+  const [tutorialVisible, setTutorialVisible] = useState(false);
   const [refreshAnalytics, setRefreshAnalytics] = useState<boolean>(false);
   const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null);
+  const [renameCategoryName, setRenameCategoryName] = useState('');
+  const [isRenamingCategory, setIsRenamingCategory] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isAddingCategory, setIsAddingCategory] = useState(false);
   const [isAddingExpense, setIsAddingExpense] = useState(false);
-  const [lastTap, setLastTap] = useState<{ [key: number]: number }>({});
+  const [lastTap, setLastTap] = useState<{ [key: number]: number; }>({});
   const [categoryInfoModalVisible, setCategoryInfoModalVisible] = useState(false);
+  const [expenseDescription, setExpenseDescription] = useState('');
+  const [isCreatingCategory, setIsCreatingCategory] = useState(false);
+  const [isAddingDescription, setIsAddingDescription] = useState(false);
   // Validation states
   const [amountError, setAmountError] = useState('');
   const [categoryError, setCategoryError] = useState('');
-
   const [date, setDate] = useState<string>(() => {
     const istOffset = 5.5 * 60 * 60000;
     return new Date(new Date().getTime() + istOffset).toISOString().split('T')[0];
   });
   const [openModal, setOpenModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('upi');
-
   useEffect(() => {
     const backAction = () => {
       if (isBottomSheetOpen) {
-        bottomSheetRef.current?.close();
+        setIsBottomSheetOpen(false);
         return true;
       }
       if (openModal) {
@@ -86,25 +88,49 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
     };
     const backHandler = BackHandler.addEventListener('hardwareBackPress', backAction);
     return () => backHandler.remove();
-  }, [isBottomSheetOpen, openModal, isModalVisible, profileModalVisible]);
+  }, [isBottomSheetOpen, openModal, isModalVisible, profileModalVisible, categoryInfoModalVisible]);
 
-  async function SuccessPlaySound() {
-    // Same pattern: create + auto‐play
-    const { sound } = await Audio.Sound.createAsync(
-      require('../../assets/audio/success.mp3'),
-      { shouldPlay: true }
-    );
-    //@ts-ignore
-    setSound(sound);
-
-    sound.setOnPlaybackStatusUpdate((status) => {
-      //@ts-ignore
-      if (status.didJustFinish) {
-        sound.unloadAsync();
+  useEffect(() => {
+    const checkFirstTimeTutorial = async () => {
+      try {
+        const seen = await AsyncStorage.getItem('spendify_tutorial_seen_v1');
+        if (seen !== 'true') {
+          setTutorialVisible(true);
+        }
+      } catch (err) {
+        console.log('Error checking tutorial status:', err);
       }
-    });
-  }
+    };
+    checkFirstTimeTutorial();
+  }, []);
 
+  const handleCloseTutorial = async () => {
+    setTutorialVisible(false);
+    try {
+      await AsyncStorage.setItem('spendify_tutorial_seen_v1', 'true');
+    } catch (err) {
+      console.log('Error saving tutorial status:', err);
+    }
+  };
+  async function SuccessPlaySound() {
+    try {
+      // Same pattern: create + auto‐play
+      const { sound } = await Audio.Sound.createAsync(
+        require('../../assets/audio/success.mp3'),
+        { shouldPlay: true }
+      );
+      //@ts-ignore
+      setSound(sound);
+      sound.setOnPlaybackStatusUpdate((status) => {
+        //@ts-ignore
+        if (status.didJustFinish) {
+          sound.unloadAsync();
+        }
+      });
+    } catch (error) {
+      console.log('Error playing success sound:', error);
+    }
+  }
   async function ErrorPlaySound() {
     try {
       // 1) Create the Sound and start playing immediately
@@ -114,7 +140,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       );
       //@ts-ignore
       setSound(sound);
-
       // 2) Unload as soon as playback finishes
       sound.setOnPlaybackStatusUpdate((status) => {
         //@ts-ignore
@@ -126,8 +151,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       console.log('Error playing error sound:', error);
     }
   }
-
-
   useEffect(() => {
     return sound
       ? () => {
@@ -136,7 +159,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       }
       : undefined;
   }, [sound]);
-
   useEffect(() => {
     const getCategories = async () => {
       if (!userID) return;
@@ -158,18 +180,43 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
         setIsLoading(false);
       }
     };
-
     if (userID) {
       getCategories();
     }
   }, [userID]);
-
+  useFocusEffect(
+    useCallback(() => {
+      if (!userID) return;
+      let active = true;
+      const syncOnFocus = async () => {
+        try {
+          const data = await getCategoriesForUser(userID);
+          if (!active) return;
+          const storedOrder = await getValueFor(`categoryOrder_${userID}`);
+          if (storedOrder) {
+            const orderedIds = JSON.parse(storedOrder);
+            const orderedCategories = orderedIds.map((id: number) => data.find(cat => cat.id === id)).filter(Boolean);
+            const newCategories = data.filter(cat => !orderedIds.includes(cat.id));
+            setCategories([...orderedCategories, ...newCategories]);
+          } else {
+            setCategories(data);
+          }
+          setRefreshAnalytics((prev) => !prev);
+        } catch (err) {
+          console.log('Error refreshing categories on focus:', err);
+        }
+      };
+      syncOnFocus();
+      return () => {
+        active = false;
+      };
+    }, [userID])
+  );
   useEffect(() => {
     toggleScroll(!isBottomSheetOpen);
   }, [isBottomSheetOpen]);
-
   // Validation functions
-  const validateAmount = (value: string): { isValid: boolean, value: number } => {
+  const validateAmount = (value: string): { isValid: boolean, value: number; } => {
     console.log('Validating amount:', value);
     let numValue = 0;
     value.split('+').forEach((item) => !isNaN(numValue += parseFloat(item)));
@@ -189,7 +236,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
     setAmountError('');
     return { isValid: true, value: numValue };
   };
-
   const validateCategory = () => {
     if (!selectedCategory) {
       setCategoryError('Please select a category');
@@ -198,61 +244,50 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
     setCategoryError('');
     return { isValid: true, value: selectedCategory };
   };
-
   const handleAddCategory = async () => {
     if (!newCategory.trim()) {
       Alert.alert('Validation Error', 'Category name cannot be empty');
       return;
     }
-
     if (newCategory.length > 20) {
       Alert.alert('Validation Error', 'Category name should be less than 20 characters');
       return;
     }
-
     const existingCategory = categories.find(category =>
       category.name.toLowerCase() === newCategory.toLowerCase()
     );
-
     if (existingCategory) {
       Alert.alert('Category Exists', 'This category already exists');
       return;
     }
-
     setIsAddingCategory(true);
     try {
       const data = await addCategory(newCategory.trim(), userID);
       const updatedCategories = [...categories, ...data];
       setCategories(updatedCategories);
-
       const ids = updatedCategories.map(cat => cat.id);
       await save(`categoryOrder_${userID}`, JSON.stringify(ids));
-
       setNewCategory('');
+      setIsCreatingCategory(false);
     } catch (error: any) {
       Alert.alert('Error', error.message);
     } finally {
       setIsAddingCategory(false);
     }
   };
-
   const handleAddExpense = async () => {
     const { isValid, value } = validateAmount(amount);
     const isCategoryValid = validateCategory();
-
     if (!isValid || !isCategoryValid) {
       await ErrorPlaySound();
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       return;
     }
-
     setIsAddingExpense(true);
     try {
       const istOffset = 5.5 * 60 * 60000;
       const currentDate = new Date(new Date().getTime() + istOffset).toISOString().split('T')[0];
-
       const isCustomDate = date !== currentDate;
-
       const sendData = {
         amount: value,
         category_id: selectedCategory,
@@ -260,14 +295,14 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
         expense_method: paymentMethod,
         created_at: isCustomDate ? `${date}T10:00:00.000Z` : date,
         expense_date: isCustomDate ? `${date}T10:00:00.000Z` : date,
+        description: expenseDescription.trim() ? expenseDescription.trim() : null,
       };
-
       await addExpense(sendData);
-
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
       await SuccessPlaySound();
-
       setAmount('');
+      setExpenseDescription('');
+      setIsAddingDescription(false);
       setSelectedCategory(null);
       setSelectedCategoryName('');
       setAmountError('');
@@ -281,16 +316,58 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       setIsAddingExpense(false);
     }
   };
-
-
   const handleOpen = () => {
-    bottomSheetRef.current?.expand();
     setIsBottomSheetOpen(true);
   };
-
   const handleClose = () => {
-    bottomSheetRef.current?.collapse();
     setIsBottomSheetOpen(false);
+  };
+  const handleRenameCategory = async () => {
+    if (!categoryToDelete) return;
+    const trimmedName = renameCategoryName.trim();
+    if (!trimmedName) {
+      Alert.alert('Validation Error', 'Category name cannot be empty');
+      return;
+    }
+    if (trimmedName.length > 20) {
+      Alert.alert('Validation Error', 'Category name should be less than 20 characters');
+      return;
+    }
+    if (trimmedName === categoryToDelete.name) {
+      setIsModalVisible(false);
+      return;
+    }
+    const existingCategory = categories.find(
+      (category) =>
+        category.id !== categoryToDelete.id &&
+        category.name.toLowerCase() === trimmedName.toLowerCase()
+    );
+    if (existingCategory) {
+      Alert.alert('Category Exists', 'A category with this name already exists');
+      return;
+    }
+    setIsRenamingCategory(true);
+    try {
+      await renameCategory(categoryToDelete.id, trimmedName);
+      setCategories((prev) =>
+        prev.map((cat) =>
+          cat.id === categoryToDelete.id ? { ...cat, name: trimmedName } : cat
+        )
+      );
+      if (selectedCategory === categoryToDelete.id) {
+        setSelectedCategoryName(trimmedName);
+      }
+      await fetchAndSaveCategories();
+      setRefreshAnalytics((prev) => !prev);
+      setCategoryToDelete(null);
+      setRenameCategoryName('');
+      setIsModalVisible(false);
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    } catch (error: any) {
+      Alert.alert('Error', error.message);
+    } finally {
+      setIsRenamingCategory(false);
+    }
   };
 
   const handleDeleteCategory = async () => {
@@ -309,10 +386,8 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 await deleteCategory(categoryToDelete.id);
                 const updatedCategories = categories.filter(category => category.id !== categoryToDelete.id);
                 setCategories(updatedCategories);
-
                 const updatedIds = updatedCategories.map(cat => cat.id);
                 await save(`categoryOrder_${userID}`, JSON.stringify(updatedIds));
-
                 setCategoryToDelete(null);
                 setIsModalVisible(false);
                 Alert.alert('Success', 'Category deleted successfully');
@@ -326,24 +401,20 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       );
     }
   };
-
-  const handleDragEnd = useCallback(async ({ data }: { data: Category[] }) => {
+  const handleDragEnd = useCallback(async ({ data }: { data: Category[]; }) => {
     setCategories(data);
     const ids = data.map(cat => cat.id);
     await save(`categoryOrder_${userID}`, JSON.stringify(ids));
   }, [userID]);
-
-
-  const renderCategoryItem = useCallback(({ item, drag, isActive }: { item: Category, drag: () => void, isActive: boolean }) => {
-
+  const renderCategoryItem = useCallback(({ item, drag, isActive }: { item: Category, drag: () => void, isActive: boolean; }) => {
     const handleCategoryPress = () => {
       const now = Date.now();
       const DOUBLE_PRESS_DELAY = 300;
       const itemLastTap = lastTap[item.id] || 0;
-
       if (itemLastTap && (now - itemLastTap) < DOUBLE_PRESS_DELAY) {
-        // Double tap detected - show delete confirmation
+        // Double tap detected - show category options (rename / delete)
         setCategoryToDelete(item);
+        setRenameCategoryName(item.name);
         setIsModalVisible(true);
         // Reset the tap timing
         setLastTap(prev => ({ ...prev, [item.id]: 0 }));
@@ -357,7 +428,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
         setLastTap(prev => ({ ...prev, [item.id]: now }));
       }
     };
-
     return (
       <ScaleDecorator>
         <TouchableOpacity
@@ -376,7 +446,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       </ScaleDecorator>
     );
   }, [selectedCategory, lastTap]);
-
   const renderPaymentMethod = (method: string, icon: any) => (
     <TouchableOpacity
       style={[
@@ -402,7 +471,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       </Text>
     </TouchableOpacity>
   );
-
   const handleLogOut = async () => {
     Alert.alert(
       'Logout',
@@ -421,53 +489,70 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       ]
     );
   };
-
   const handleDateChange = (selectedDate: string) => {
     // Normalize date picker output (YYYY/MM/DD) to YYYY-MM-DD
     setDate(selectedDate.replace(/\//g, '-'));
   };
-
   const isFormValid = amount && selectedCategory && !amountError && !categoryError;
-
-
   return (
-    <View style={styles.container}>
+    <GestureHandlerRootView style={styles.container}>
       <AppBar setProfileModalVisible={setProfileModalVisible} />
-
       {!isBottomSheetOpen && (
         <Analytics refresh={refreshAnalytics} />
       )}
-
-      <GestureHandlerRootView>
-        <BottomSheet
-          ref={bottomSheetRef}
-          backgroundStyle={styles.bottomSheetBackground}
-          snapPoints={snapPoints}
-          enablePanDownToClose={true}
-          index={-1}
-          style={styles.bottomSheetStyle}
-          onChange={(index) => {
-            setIsBottomSheetOpen(index > -1);
-            if (index === 0) {
-              bottomSheetRef.current?.snapToIndex(1);
-            }
-          }}
-        >
-          <View style={styles.bottomSheetContent}>
-            <View style={styles.bottomSheetHeader}>
-              <Text style={styles.mainTextBS}>Add Expense - </Text>
-              <Pressable
-                style={styles.dateButton}
-                onPress={() => setOpenModal(true)}
+      <Modal
+        visible={isBottomSheetOpen}
+        transparent={true}
+        animationType="slide"
+        onRequestClose={handleClose}
+      >
+        <GestureHandlerRootView style={styles.sheetModalOverlay}>
+          <Pressable style={styles.sheetBackdrop} onPress={handleClose} />
+          <KeyboardAvoidingView
+            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            style={styles.sheetKeyboardAvoid}
+          >
+            <View style={styles.sheetContainer}>
+              <View style={styles.sheetHandle} />
+              <ScrollView
+                contentContainerStyle={styles.bottomSheetContent}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
               >
-                <Feather name="calendar" size={20} color="white" />
-                <Text style={styles.dateButtonText}>{date.replace(/\//g, '-')}</Text>
-              </Pressable>
+            <View style={styles.bottomSheetHeader}>
+              <Text style={styles.mainTextBS}>Add Expense</Text>
+              <View style={styles.sheetHeaderRight}>
+                <Pressable
+                  style={styles.dateButton}
+                  onPress={() => setOpenModal(true)}
+                >
+                  <Feather name="calendar" size={18} color="white" />
+                  <Text style={styles.dateButtonText}>{date.replace(/\//g, '-')}</Text>
+                </Pressable>
+                <Pressable onPress={handleClose} style={styles.sheetCloseBtn} hitSlop={8}>
+                  <Ionicons name="close" size={22} color="#A7A2C2" />
+                </Pressable>
+              </View>
             </View>
-
-            {/* Amount Input */}
+            {/* Amount Input + Minimal Add Description Toggle */}
             <View style={styles.inputSection}>
-              <Text style={styles.inputLabel}>Amount</Text>
+              <View style={styles.categoryHeaderWithInfo}>
+                <Text style={[styles.inputLabel, { marginBottom: 0 }]}>Amount</Text>
+                <TouchableOpacity
+                  style={styles.newCategoryToggleBtn}
+                  onPress={() => {
+                    if (isAddingDescription) setExpenseDescription('');
+                    setIsAddingDescription(!isAddingDescription);
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <MaterialIcons name={isAddingDescription ? 'close' : 'add'} size={15} color="#0ac7b8" />
+                  <Text style={styles.newCategoryToggleText}>
+                    {isAddingDescription ? 'Cancel' : 'Add Description'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
               <View style={[
                 styles.amountInputContainer,
                 amountError ? styles.inputError : null
@@ -489,8 +574,30 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
               {amountError ? (
                 <Text style={styles.errorText}>{amountError}</Text>
               ) : null}
-            </View>
 
+              {isAddingDescription && (
+                <>
+                  <Text style={[styles.inputLabel, { marginTop: 10 }]}>Description (optional)</Text>
+                  <View style={styles.descriptionInputContainer}>
+                    <Ionicons name="document-text-outline" size={18} color="#0ac7b8" style={{ marginRight: 8 }} />
+                    <TextInput
+                      style={styles.descriptionInput}
+                      placeholder="What was this for?"
+                      placeholderTextColor="#666"
+                      value={expenseDescription}
+                      onChangeText={setExpenseDescription}
+                      maxLength={60}
+                      autoFocus
+                    />
+                    {expenseDescription.length > 0 && (
+                      <TouchableOpacity onPress={() => setExpenseDescription('')} hitSlop={8}>
+                        <Ionicons name="close-circle" size={16} color="#888" />
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                </>
+              )}
+            </View>
             {/* Payment Methods */}
             <View style={styles.inputSection}>
               <Text style={styles.inputLabel}>Payment Method</Text>
@@ -499,19 +606,60 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 {renderPaymentMethod('cash', 'wallet-outline')}
               </View>
             </View>
-
             {/* Categories */}
             <View style={styles.inputSection}>
               <View style={styles.categoryHeaderWithInfo}>
-                <Text style={styles.inputLabel}>Category</Text>
+                <View style={styles.categoryTitleRow}>
+                  <Text style={styles.inputLabel}>Category</Text>
+                  <TouchableOpacity
+                    style={styles.infoButton}
+                    onPress={() => setCategoryInfoModalVisible(true)}
+                    activeOpacity={0.7}
+                  >
+                    <Ionicons name="information-circle-outline" size={18} color="#0ac7b8" />
+                  </TouchableOpacity>
+                </View>
+                {/* Minimal Add Category Toggle */}
                 <TouchableOpacity
-                  style={styles.infoButton}
-                  onPress={() => setCategoryInfoModalVisible(true)}
+                  style={styles.newCategoryToggleBtn}
+                  onPress={() => setIsCreatingCategory(!isCreatingCategory)}
                   activeOpacity={0.7}
                 >
-                  <Ionicons name="information-circle-outline" size={20} color="#0ac7b8" />
+                  <MaterialIcons name={isCreatingCategory ? 'close' : 'add'} size={15} color="#0ac7b8" />
+                  <Text style={styles.newCategoryToggleText}>
+                    {isCreatingCategory ? 'Cancel' : 'New Category'}
+                  </Text>
                 </TouchableOpacity>
               </View>
+              {/* Minimal inline category creator when expanded */}
+              {isCreatingCategory && (
+                <View style={styles.newCategoryContainer}>
+                  <TextInput
+                    style={styles.newCategoryInput}
+                    placeholder="New category name"
+                    placeholderTextColor="#666"
+                    value={newCategory}
+                    onChangeText={setNewCategory}
+                    maxLength={20}
+                    autoFocus
+                  />
+                  <TouchableOpacity
+                    style={[
+                      styles.addCategoryButton,
+                      isAddingCategory && styles.buttonDisabled,
+                    ]}
+                    onPress={handleAddCategory}
+                    disabled={isAddingCategory}
+                    activeOpacity={0.7}
+                  >
+                    {isAddingCategory ? (
+                      <ActivityIndicator color="white" size="small" />
+                    ) : (
+                      <MaterialIcons name="check" size={20} color="white" />
+                    )}
+                  </TouchableOpacity>
+                </View>
+              )}
               {isLoading ? (
                 <ActivityIndicator color="#0ac7b8" size="small" style={styles.loadingIndicator} />
               ) : (
@@ -529,34 +677,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 <Text style={styles.errorText}>{categoryError}</Text>
               ) : null}
             </View>
-
-            {/* Add New Category */}
-            <View style={styles.newCategoryContainer}>
-              <TextInput
-                style={styles.newCategoryInput}
-                placeholder="Add New Category"
-                placeholderTextColor="#666"
-                value={newCategory}
-                onChangeText={setNewCategory}
-                maxLength={20}
-              />
-              <TouchableOpacity
-                style={[
-                  styles.addCategoryButton,
-                  isAddingCategory && styles.buttonDisabled
-                ]}
-                onPress={handleAddCategory}
-                disabled={isAddingCategory}
-                activeOpacity={0.7}
-              >
-                {isAddingCategory ? (
-                  <ActivityIndicator color="white" size="small" />
-                ) : (
-                  <MaterialIcons name="add" size={24} color="white" />
-                )}
-              </TouchableOpacity>
-            </View>
-
             {/* Add Expense Button */}
             <TouchableOpacity
               style={[
@@ -576,30 +696,62 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 </>
               )}
             </TouchableOpacity>
-          </View>
-        </BottomSheet>
-      </GestureHandlerRootView>
-
+              </ScrollView>
+            </View>
+          </KeyboardAvoidingView>
+        </GestureHandlerRootView>
+      </Modal>
       {!isBottomSheetOpen && (
         <Pressable style={styles.AddExpenseButton} onPress={handleOpen}>
           <MaterialIcons name="add-circle-outline" size={24} color="white" />
           <Text style={styles.buttonText}>New Expense</Text>
         </Pressable>
       )}
-
-      {/* Delete Category Modal */}
+      {/* Manage Category Modal (Rename / Delete) */}
       <Modal
         visible={isModalVisible}
         transparent={true}
         animationType="fade"
+        onRequestClose={() => setIsModalVisible(false)}
       >
         <View style={styles.modalContainer}>
           <View style={styles.modalContent}>
-            <MaterialIcons name="warning" size={48} color="#ff4444" style={styles.warningIcon} />
-            <Text style={styles.warningTitle}>Delete Category</Text>
-            <Text style={styles.modalText}>
-              This will permanently delete "{categoryToDelete?.name}" and all its expenses.
-            </Text>
+            <TouchableOpacity
+              style={styles.infoModalCloseButton}
+              onPress={() => setIsModalVisible(false)}
+              activeOpacity={0.7}
+            >
+              <Ionicons name="close" size={24} color="#666" />
+            </TouchableOpacity>
+            <MaterialIcons name="edit" size={40} color="#0ac7b8" style={styles.warningIcon} />
+            <Text style={styles.warningTitle}>Manage Category</Text>
+            <Text style={styles.renameLabel}>Rename "{categoryToDelete?.name}"</Text>
+            <View style={styles.renameRow}>
+              <TextInput
+                style={styles.renameInput}
+                placeholder="Category name"
+                placeholderTextColor="#999"
+                value={renameCategoryName}
+                onChangeText={setRenameCategoryName}
+                maxLength={20}
+              />
+              <TouchableOpacity
+                style={[
+                  styles.renameSaveButton,
+                  (isRenamingCategory || !renameCategoryName.trim()) && styles.buttonDisabled,
+                ]}
+                onPress={handleRenameCategory}
+                disabled={isRenamingCategory || !renameCategoryName.trim()}
+                activeOpacity={0.8}
+              >
+                {isRenamingCategory ? (
+                  <ActivityIndicator color="white" size="small" />
+                ) : (
+                  <Text style={styles.renameSaveButtonText}>Save</Text>
+                )}
+              </TouchableOpacity>
+            </View>
+            <View style={styles.modalDivider} />
             <View style={styles.modalButtons}>
               <TouchableOpacity
                 style={[styles.modalButton, styles.cancelButton]}
@@ -617,7 +769,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           </View>
         </View>
       </Modal>
-
       {/* Profile Modal */}
       <Modal
         animationType="slide"
@@ -633,28 +784,50 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
             >
               <Ionicons name="close" size={24} color="#666" />
             </Pressable>
-
             <View style={styles.profileContent}>
               <Ionicons name="person-circle" size={64} color="#0ac7b8" />
               <Text style={styles.profileTitle}>Account</Text>
             </View>
-
             <TouchableOpacity
               style={styles.manageAccountButton}
-              onPress={() => router.push("/account")}
+              onPress={() => {
+                setProfileModalVisible(false);
+                router.push("/account");
+              }}
             >
               <MaterialIcons name="settings" size={20} color="#333" />
               <Text style={styles.manageAccountButtonText}>Manage Account</Text>
             </TouchableOpacity>
-
             <TouchableOpacity
               style={styles.manageAccountButton}
-              onPress={() => router.push("/automation")}
+              onPress={() => {
+                setProfileModalVisible(false);
+                router.push("/automation");
+              }}
             >
               <MaterialIcons name="refresh" size={20} color="#333" />
               <Text style={styles.manageAccountButtonText}>Automation</Text>
             </TouchableOpacity>
-
+            <TouchableOpacity
+              style={styles.manageAccountButton}
+              onPress={() => {
+                setProfileModalVisible(false);
+                router.push("/tools");
+              }}
+            >
+              <MaterialIcons name="build" size={20} color="#333" />
+              <Text style={styles.manageAccountButtonText}>Advanced Tools (Beta)</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.manageAccountButton}
+              onPress={() => {
+                setProfileModalVisible(false);
+                setTutorialVisible(true);
+              }}
+            >
+              <MaterialIcons name="school" size={20} color="#333" />
+              <Text style={styles.manageAccountButtonText}>App Tutorial</Text>
+            </TouchableOpacity>
             <TouchableOpacity
               style={styles.logoutButton}
               onPress={handleLogOut}
@@ -665,7 +838,10 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           </View>
         </View>
       </Modal>
-
+      <AppTutorialModal
+        visible={tutorialVisible}
+        onClose={handleCloseTutorial}
+      />
       {/* Date Picker Modal - UNCHANGED */}
       <Modal visible={openModal} transparent={true} animationType="slide">
         <View style={styles.modalContainer1}>
@@ -681,7 +857,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           </View>
         </View>
       </Modal>
-
       {/* Category Info modal */}
       <Modal
         visible={categoryInfoModalVisible}
@@ -698,12 +873,10 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
             >
               <Ionicons name="close" size={24} color="#666" />
             </TouchableOpacity>
-
             <View style={styles.infoModalHeader}>
               <Ionicons name="information-circle" size={32} color="#0ac7b8" />
               <Text style={styles.infoModalTitle}>Category Instructions</Text>
             </View>
-
             <View style={styles.instructionsList}>
               <View style={styles.instructionItem}>
                 <Ionicons name="finger-print" size={20} color="#4CAF50" />
@@ -711,14 +884,12 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                   <Text style={styles.instructionBold}>Single Tap:</Text> Select category
                 </Text>
               </View>
-
               <View style={styles.instructionItem}>
                 <Ionicons name="finger-print" size={20} color="#FF9800" />
                 <Text style={styles.instructionText}>
-                  <Text style={styles.instructionBold}>Double Tap:</Text> Delete category
+                  <Text style={styles.instructionBold}>Double Tap:</Text> Rename or delete category
                 </Text>
               </View>
-
               <View style={styles.instructionItem}>
                 <Ionicons name="move" size={20} color="#2196F3" />
                 <Text style={styles.instructionText}>
@@ -726,7 +897,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 </Text>
               </View>
             </View>
-
             <TouchableOpacity
               style={styles.infoModalGotItButton}
               onPress={() => setCategoryInfoModalVisible(false)}
@@ -737,12 +907,10 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           </View>
         </View>
       </Modal>
-    </View>
+    </GestureHandlerRootView>
   );
 };
-
 export default User;
-
 const styles = StyleSheet.create({
   container: {
     flex: 1,
@@ -789,33 +957,58 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     fontSize: 18,
   },
-  bottomSheetStyle: {
-    padding: 10,
-    zIndex: 999,
-    backgroundColor: 'rgba(23, 18, 35, 0.95)',
-    elevation: 10,
+  sheetModalOverlay: {
+    flex: 1,
+    justifyContent: 'flex-end',
+    backgroundColor: 'rgba(0, 0, 0, 0.55)',
   },
-  mainTextBS: {
-    color: 'white',
-    fontSize: 24,
-    fontWeight: '600',
-    letterSpacing: 1,
+  sheetBackdrop: {
+    ...StyleSheet.absoluteFillObject,
   },
-  bottomSheetBackground: {
+  sheetKeyboardAvoid: {
+    width: '100%',
+    maxHeight: '90%',
+  },
+  sheetContainer: {
     backgroundColor: '#1a1529',
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    paddingTop: 10,
+    maxHeight: '100%',
+  },
+  sheetHandle: {
+    alignSelf: 'center',
+    width: 40,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: 'rgba(255, 255, 255, 0.3)',
+    marginBottom: 8,
+  },
+  sheetHeaderRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  sheetCloseBtn: {
+    padding: 4,
+  },
+  mainTextBS: {
+    color: 'white',
+    fontSize: 22,
+    fontWeight: '600',
+    letterSpacing: 0.5,
   },
   bottomSheetContent: {
-    flex: 1,
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingTop: 4,
+    paddingBottom: 20,
   },
   bottomSheetHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 24,
-    paddingBottom: 16,
+    marginBottom: 16,
+    paddingBottom: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(255, 255, 255, 0.1)',
   },
@@ -836,7 +1029,7 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
   inputSection: {
-    marginBottom: 20,
+    marginBottom: 16,
   },
   inputLabel: {
     color: 'white',
@@ -934,25 +1127,60 @@ const styles = StyleSheet.create({
   loadingIndicator: {
     padding: 20,
   },
+  descriptionInputContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#2a2438',
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 48,
+  },
+  descriptionInput: {
+    flex: 1,
+    color: 'white',
+    fontSize: 15,
+    padding: 0,
+  },
+  categoryTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  newCategoryToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: 'rgba(10, 199, 184, 0.12)',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 10,
+    gap: 4,
+  },
+  newCategoryToggleText: {
+    color: '#0ac7b8',
+    fontSize: 12,
+    fontWeight: '600',
+  },
   newCategoryContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
-    marginBottom: 24,
+    gap: 10,
+    marginBottom: 14,
+    marginTop: 4,
   },
   newCategoryInput: {
     flex: 1,
     backgroundColor: '#2a2438',
-    borderRadius: 16,
-    padding: 16,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 44,
     color: 'white',
-    fontSize: 16,
+    fontSize: 14,
   },
   addCategoryButton: {
     backgroundColor: '#0ac7b8',
-    borderRadius: 16,
-    width: 48,
-    height: 48,
+    borderRadius: 12,
+    width: 44,
+    height: 44,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1008,6 +1236,49 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     color: '#666',
     lineHeight: 22,
+  },
+  renameLabel: {
+    alignSelf: 'flex-start',
+    fontSize: 13,
+    fontWeight: '500',
+    color: '#666',
+    marginBottom: 8,
+  },
+  renameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    width: '100%',
+  },
+  renameInput: {
+    flex: 1,
+    backgroundColor: '#f5f5f5',
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    height: 44,
+    fontSize: 15,
+    color: '#333',
+    borderWidth: 1,
+    borderColor: '#e0e0e0',
+  },
+  renameSaveButton: {
+    backgroundColor: '#0ac7b8',
+    borderRadius: 12,
+    paddingHorizontal: 16,
+    height: 44,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  renameSaveButtonText: {
+    color: 'white',
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  modalDivider: {
+    height: 1,
+    backgroundColor: '#eee',
+    width: '100%',
+    marginVertical: 18,
   },
   modalButtons: {
     flexDirection: 'row',

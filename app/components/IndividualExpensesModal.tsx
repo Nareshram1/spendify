@@ -141,6 +141,9 @@ const IndividualExpensesModal: React.FC<IndividualExpensesModalProps> = ({
                   <View style={styles.itemDetails}>
                     <Text style={styles.itemAmount}>₹{item.amount.toFixed(2)}</Text>
                     <Text style={styles.itemMethod}>{item.expense_method.toUpperCase()}</Text>
+                    {item.description ? (
+                      <Text style={styles.itemDescription} numberOfLines={1}>{item.description}</Text>
+                    ) : null}
                   </View>
                   <View style={styles.itemDateContainer}>
                     <Text style={styles.itemDate}>
@@ -253,6 +256,12 @@ const styles = StyleSheet.create({
     color: '#B0B0B0',
     fontSize: 13,
     marginTop: 2,
+  },
+  itemDescription: {
+    color: 'rgba(255, 255, 255, 0.75)',
+    fontSize: 12,
+    marginTop: 3,
+    fontStyle: 'italic',
   },
   itemDateContainer: {
     flex: 1.2,

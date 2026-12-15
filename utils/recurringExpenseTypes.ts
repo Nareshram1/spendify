@@ -85,3 +85,24 @@ export interface ProcessingResult {
   expensesCreated: number;
   errors: string[];
 }
+
+/**
+ * An upcoming recurring expense instance for the current month
+ */
+export interface UpcomingRecurringItem {
+  id: string;
+  description: string;
+  amount: number;
+  category_id: string;
+  dueDate: string; // ISO date string
+  category_name?: string;
+}
+
+/**
+ * Summary of upcoming recurring expenses for the current month
+ */
+export interface UpcomingRecurringSummary {
+  totalUpcoming: number;
+  items: UpcomingRecurringItem[];
+}
+

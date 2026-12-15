@@ -74,16 +74,23 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
     isRefresh ? setRefreshing(true) : setLoading(true);
 
     try {
-      const { start, end } = getDateRangeForAPI();
+      let { start, end } = getDateRangeForAPI();
+      if (period === 'day') {
+        const endObj = new Date(end);
+        const startObj = new Date(endObj);
+        startObj.setDate(endObj.getDate() - 6);
+        start = startObj.toISOString().split('T')[0];
+      }
       const data = await fetchUserExpenses(userID, start, end);
 
       if (data) {
         const formattedData = formatData(data, period, date);
         setData(formattedData);
-        setIsPieData(formattedData.pieData.length > 0);
+        const hasDynamics = formattedData.dynamicsData.some((p: any) => p.amount > 0);
+        setIsPieData(formattedData.pieData.length > 0 || hasDynamics);
       } else {
         console.warn('No data returned from the query.');
-        setData({ pieData: [], totalSum: 0, lineData: { labels: [], datasets: [{ data: [] }] } });
+        setData({ pieData: [], totalSum: 0, dynamicsData: [] });
         setIsPieData(false);
       }
     } catch (error) {
@@ -315,18 +322,85 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
       groupedData[key][category] += parseFloat(expense.amount);
     });
 
-    const allKeys = Object.keys(groupedData).sort();
+    // Build clean, non-cluttered time-series buckets for Spending Dynamics
+    const dailyTotals: { [isoDate: string]: number } = {};
+    expenses.forEach((expense) => {
+      const isoDay = String(expense.expense_date).split('T')[0];
+      dailyTotals[isoDay] = (dailyTotals[isoDay] || 0) + (parseFloat(expense.amount) || 0);
+    });
 
-    const lineChartDataValues = allKeys.map((key) =>
-      Object.values(groupedData[key]).reduce((a, b) => a + b, 0)
-    );
+    const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+    const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const selectedIso = selectedDate.replace(/\//g, '-');
+    const selectedDateObj = new Date(selectedIso);
 
-    const processedLineLabels = getFilteredAndFormattedLabels(allKeys, period);
+    const dynamicsData: { label: string; fullLabel: string; amount: number; isSelected?: boolean }[] = [];
 
-    const lineData: { labels: string[]; datasets: { data: number[] }[] } = {
-      labels: processedLineLabels,
-      datasets: [{ data: lineChartDataValues }],
-    };
+    if (period === 'day') {
+      for (let offset = 6; offset >= 0; offset--) {
+        const d = new Date(selectedDateObj);
+        d.setDate(selectedDateObj.getDate() - offset);
+        const iso = d.toISOString().split('T')[0];
+        const dayShort = DAY_NAMES[d.getDay()];
+        dynamicsData.push({
+          label: `${d.getDate()}/${d.getMonth() + 1}`,
+          fullLabel: `${dayShort}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`,
+          amount: dailyTotals[iso] || 0,
+          isSelected: iso === selectedIso,
+        });
+      }
+    } else if (period === 'week') {
+      const weekStart = new Date(selectedDateObj);
+      weekStart.setDate(selectedDateObj.getDate() - selectedDateObj.getDay());
+      for (let i = 0; i < 7; i++) {
+        const d = new Date(weekStart);
+        d.setDate(weekStart.getDate() + i);
+        const iso = d.toISOString().split('T')[0];
+        dynamicsData.push({
+          label: DAY_NAMES[i],
+          fullLabel: `${DAY_NAMES[i]}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`,
+          amount: dailyTotals[iso] || 0,
+          isSelected: iso === selectedIso,
+        });
+      }
+    } else if (period === 'month') {
+      const year = selectedDateObj.getFullYear();
+      const month = selectedDateObj.getMonth();
+      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const weekRanges = [
+        [1, 7],
+        [8, 14],
+        [15, 21],
+        [22, 28],
+        ...(daysInMonth > 28 ? [[29, daysInMonth]] : []),
+      ];
+      weekRanges.forEach(([startDay, endDay], idx) => {
+        let sum = 0;
+        for (let day = startDay; day <= endDay; day++) {
+          const iso = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+          sum += dailyTotals[iso] || 0;
+        }
+        dynamicsData.push({
+          label: `Wk ${idx + 1}`,
+          fullLabel: `${MONTH_NAMES[month]} ${startDay}–${endDay}`,
+          amount: sum,
+        });
+      });
+    } else if (period === 'year') {
+      const year = selectedDateObj.getFullYear();
+      for (let m = 0; m < 12; m++) {
+        const prefix = `${year}-${String(m + 1).padStart(2, '0')}`;
+        let sum = 0;
+        Object.entries(dailyTotals).forEach(([iso, amt]) => {
+          if (iso.startsWith(prefix)) sum += amt;
+        });
+        dynamicsData.push({
+          label: MONTH_NAMES[m].charAt(0),
+          fullLabel: `${MONTH_NAMES[m]} ${year}`,
+          amount: sum,
+        });
+      }
+    }
 
     const formattedSelectedDate = (() => {
       if (period === 'day' || period === 'week') {
@@ -387,7 +461,7 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
     return {
       pieData,
       totalSum: totalSumForPie,
-      lineData,
+      dynamicsData,
     };
   };
 

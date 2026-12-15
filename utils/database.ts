@@ -1,5 +1,6 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { supabase } from './supabaseClient';
-import { getValueFor, saveCategory, deleteValueFor } from './secureStore';
+import { getValueFor, save, saveCategory, deleteValueFor } from './secureStore';
 
 
 /**
@@ -55,6 +56,23 @@ export async function deleteCategory(categoryID: number) {
     .eq('id', categoryID);
 
   if (error) throw new Error(error.message);
+}
+
+/**
+ * Renames an existing category by its ID.
+ * @param categoryID - The ID of the category to rename.
+ * @param newName - The new name for the category.
+ * @returns The updated category data.
+ */
+export async function renameCategory(categoryID: number, newName: string) {
+  const { data, error } = await supabase
+    .from('categories')
+    .update({ name: newName })
+    .eq('id', categoryID)
+    .select('*');
+
+  if (error) throw new Error(error.message);
+  return data;
 }
 
 /**
@@ -131,6 +149,7 @@ export interface Expense {
   expense_method: string;
   category: string;
   category_id: string;
+  description?: string;
 }
 
 export interface FetchExpensesForDateResult {
@@ -176,6 +195,7 @@ export class ExpenseService {
           `
           id,
           amount,
+          description,
           expense_date,
           expense_method,
           category:categories (id, name) // Fetch category ID and name
@@ -198,6 +218,7 @@ export class ExpenseService {
         const individualExpense: Expense = {
           id: item.id,
           amount: item.amount,
+          description: item.description || undefined,
           expense_date: item.expense_date,
           expense_method: item.expense_method,
           category: categoryName,
@@ -235,25 +256,26 @@ export class ExpenseService {
   /**
    * Fetches total expenses for the current month for a specific user
    * @param userID - The user's unique identifier
+   * @param referenceDate - Optional reference date to query month for (defaults to today)
    * @returns Promise containing the total monthly expense amount
    */
-  static async fetchTotalExpenseForMonth(userID: string): Promise<number> {
+  static async fetchTotalExpenseForMonth(userID: string, referenceDate?: Date | string): Promise<number> {
     if (!userID) {
       console.warn('userID not provided, cannot fetch month expenses.');
       return 0;
     }
 
     try {
-      const today = new Date();
+      const today = referenceDate ? new Date(referenceDate) : new Date();
       const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).toISOString();
-      const endOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).toISOString();
+      const nextMonthStart = new Date(today.getFullYear(), today.getMonth() + 1, 1).toISOString();
 
       const { data, error } = await supabase
         .from('expenses')
         .select('amount')
         .eq('user_id', userID)
         .gte('expense_date', startOfMonth)
-        .lt('expense_date', endOfMonth);
+        .lt('expense_date', nextMonthStart);
 
       if (error) {
         console.error('Error fetching total expenses for the current month:', error.message);
@@ -658,6 +680,26 @@ export const deleteTransaction = async (
 };
 
 /**
+ * Updates the amount of an existing transaction and updates its last modified timestamp.
+ * @param type - 'lending' or 'borrowing'.
+ * @param transactionId - The transaction ID.
+ * @param newAmount - The new total amount.
+ */
+export const updateTransactionAmount = async (
+  type: TransactionType,
+  transactionId: number,
+  newAmount: number
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const { error } = await supabase
+    .from(type === 'lending' ? 'lendings' : 'borrowings')
+    .update({ amount: newAmount, date: now })
+    .eq('id', transactionId);
+
+  if (error) throw error;
+};
+
+/**
  * Adds more amount to an existing transaction (e.g. person borrows more).
  * @param type - 'lending' or 'borrowing'.
  * @param transactionId - The transaction ID.
@@ -670,12 +712,23 @@ export const addMoreToTransaction = async (
   additionalAmount: number,
   currentAmount: number
 ): Promise<void> => {
-  const { error } = await supabase
-    .from(type === 'lending' ? 'lendings' : 'borrowings')
-    .update({ amount: currentAmount + additionalAmount })
-    .eq('id', transactionId);
+  return updateTransactionAmount(type, transactionId, currentAmount + additionalAmount);
+};
 
-  if (error) throw error;
+/**
+ * Deducts amount from an existing transaction (e.g. partial payback).
+ * @param type - 'lending' or 'borrowing'.
+ * @param transactionId - The transaction ID.
+ * @param deductAmount - The amount to subtract.
+ * @param currentAmount - The current amount on the record.
+ */
+export const deductFromTransaction = async (
+  type: TransactionType,
+  transactionId: number,
+  deductAmount: number,
+  currentAmount: number
+): Promise<void> => {
+  return updateTransactionAmount(type, transactionId, Math.max(0, currentAmount - deductAmount));
 };
 
 /**
@@ -866,4 +919,496 @@ export async function exportUserLendings(userId: string) {
     console.error('Unexpected error during lendings export:', err);
     return { data: null, error: new Error('An unexpected error occurred during lendings export.') };
   }
+}
+
+// ---------------------------------------------------------------------------
+// Advanced Tools: Category Merge, Expense Move, Cleanup, Payment Normalization,
+// and Duplicate Expense Detection
+// ---------------------------------------------------------------------------
+
+export interface CategoryStat {
+  id: number | string;
+  name: string;
+  expenseCount: number;
+  totalAmount: number;
+  recurringCount: number;
+}
+
+export interface PaymentMethodStat {
+  method: string;
+  count: number;
+  totalAmount: number;
+}
+
+export interface DuplicateExpenseGroup {
+  key: string;
+  date: string;
+  categoryName: string;
+  amount: number;
+  items: {
+    id: string | number;
+    amount: number;
+    expense_date: string;
+    expense_method: string | null;
+    description: string | null;
+  }[];
+}
+
+const RECURRING_STORAGE_PREFIX = 'recurring_expenses_';
+
+async function updateLocalCategoryReferences(
+  userId: string,
+  fromCategoryIds: (string | number)[],
+  toCategoryId: string | number,
+  toCategoryName: string
+): Promise<number> {
+  const fromSet = new Set(fromCategoryIds.map((id) => String(id)));
+  let updatedRecurringCount = 0;
+
+  // 1. Update recurring expenses in AsyncStorage so scheduled rules don't break
+  try {
+    const storageKey = `${RECURRING_STORAGE_PREFIX}${userId}`;
+    const raw = await AsyncStorage.getItem(storageKey);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        let changed = false;
+        const next = parsed.map((item: any) => {
+          if (fromSet.has(String(item.category_id))) {
+            changed = true;
+            updatedRecurringCount += 1;
+            return {
+              ...item,
+              category_id: String(toCategoryId),
+              category_name: toCategoryName,
+              updated_at: new Date().toISOString(),
+            };
+          }
+          return item;
+        });
+        if (changed) {
+          await AsyncStorage.setItem(storageKey, JSON.stringify(next));
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to update recurring expenses during category migration:', err);
+  }
+
+  // 2. Update any offline-queued expenses in SecureStore
+  try {
+    const localExpenseRaw = await getValueFor('expense');
+    if (localExpenseRaw) {
+      const localExpenses = JSON.parse(localExpenseRaw);
+      if (Array.isArray(localExpenses)) {
+        let changed = false;
+        const next = localExpenses.map((item: any) => {
+          if (fromSet.has(String(item.category_id))) {
+            changed = true;
+            return { ...item, category_id: toCategoryId };
+          }
+          return item;
+        });
+        if (changed) {
+          await save('expense', JSON.stringify(next));
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to update offline expenses during category migration:', err);
+  }
+
+  return updatedRecurringCount;
+}
+
+export async function getCategoryExpenseStats(userId: string): Promise<CategoryStat[]> {
+  if (!userId) throw new Error('User ID is required.');
+
+  const [catsRes, expRes, recurringRaw] = await Promise.all([
+    supabase.from('categories').select('id, name').eq('user_id', userId).order('name'),
+    supabase.from('expenses').select('id, amount, category_id').eq('user_id', userId),
+    AsyncStorage.getItem(`${RECURRING_STORAGE_PREFIX}${userId}`),
+  ]);
+
+  if (catsRes.error) throw new Error(catsRes.error.message);
+  if (expRes.error) throw new Error(expRes.error.message);
+
+  const statsMap = new Map<string, { count: number; total: number; recurring: number }>();
+
+  for (const exp of expRes.data || []) {
+    const key = String(exp.category_id);
+    const current = statsMap.get(key) || { count: 0, total: 0, recurring: 0 };
+    current.count += 1;
+    current.total += Number(exp.amount) || 0;
+    statsMap.set(key, current);
+  }
+
+  if (recurringRaw) {
+    try {
+      const recurringList = JSON.parse(recurringRaw);
+      if (Array.isArray(recurringList)) {
+        for (const rec of recurringList) {
+          const key = String(rec.category_id);
+          const current = statsMap.get(key) || { count: 0, total: 0, recurring: 0 };
+          current.recurring += 1;
+          statsMap.set(key, current);
+        }
+      }
+    } catch {
+      // Ignore malformed local recurring data
+    }
+  }
+
+  return (catsRes.data || []).map((cat: any) => {
+    const entry = statsMap.get(String(cat.id)) || { count: 0, total: 0, recurring: 0 };
+    return {
+      id: cat.id,
+      name: cat.name,
+      expenseCount: entry.count,
+      totalAmount: entry.total,
+      recurringCount: entry.recurring,
+    };
+  });
+}
+
+export async function moveExpensesBetweenCategories(
+  userId: string,
+  fromCategoryId: string | number,
+  toCategoryId: string | number,
+  options: { updateRecurring?: boolean; deleteSourceCategory?: boolean } = {}
+): Promise<{ movedExpenses: number; updatedRecurring: number; deletedSource: boolean }> {
+  if (!userId) throw new Error('User ID is required.');
+  if (String(fromCategoryId) === String(toCategoryId)) {
+    throw new Error('Source and target categories must be different.');
+  }
+
+  const { data: userCategories, error: catError } = await supabase
+    .from('categories')
+    .select('id, name')
+    .eq('user_id', userId);
+
+  if (catError) throw new Error(catError.message);
+
+  const fromCat = (userCategories || []).find((c: any) => String(c.id) === String(fromCategoryId));
+  const toCat = (userCategories || []).find((c: any) => String(c.id) === String(toCategoryId));
+
+  if (!fromCat) throw new Error('Source category not found.');
+  if (!toCat) throw new Error('Target category not found.');
+
+  const { data: movedRows, error: moveError } = await supabase
+    .from('expenses')
+    .update({ category_id: toCat.id })
+    .eq('user_id', userId)
+    .eq('category_id', fromCat.id)
+    .select('id');
+
+  if (moveError) throw new Error(moveError.message);
+
+  let updatedRecurring = 0;
+  if (options.updateRecurring !== false) {
+    updatedRecurring = await updateLocalCategoryReferences(
+      userId,
+      [fromCat.id],
+      toCat.id,
+      toCat.name
+    );
+  }
+
+  let deletedSource = false;
+  if (options.deleteSourceCategory) {
+    const { data: remaining, error: remErr } = await supabase
+      .from('expenses')
+      .select('id')
+      .eq('user_id', userId)
+      .eq('category_id', fromCat.id)
+      .limit(1);
+
+    if (remErr) throw new Error(remErr.message);
+    if (!remaining || remaining.length === 0) {
+      const { error: delErr } = await supabase
+        .from('categories')
+        .delete()
+        .eq('id', fromCat.id)
+        .eq('user_id', userId);
+      if (delErr) throw new Error(delErr.message);
+      deletedSource = true;
+    }
+  }
+
+  await fetchAndSaveCategories();
+
+  return {
+    movedExpenses: movedRows ? movedRows.length : 0,
+    updatedRecurring,
+    deletedSource,
+  };
+}
+
+export async function mergeCategories(
+  userId: string,
+  sourceCategoryIds: (string | number)[],
+  target: { existingCategoryId?: string | number; newCategoryName?: string }
+): Promise<{
+  targetCategory: { id: string | number; name: string };
+  mergedCategoryCount: number;
+  movedExpenses: number;
+  updatedRecurring: number;
+}> {
+  if (!userId) throw new Error('User ID is required.');
+
+  const uniqueSourceIds = Array.from(new Set(sourceCategoryIds.map((id) => String(id))));
+  if (uniqueSourceIds.length === 0) {
+    throw new Error('Select at least one category to merge.');
+  }
+
+  const { data: userCategories, error: catError } = await supabase
+    .from('categories')
+    .select('id, name')
+    .eq('user_id', userId);
+
+  if (catError) throw new Error(catError.message);
+  const allCats = userCategories || [];
+
+  let targetCat: { id: string | number; name: string } | undefined;
+
+  if (target.existingCategoryId !== undefined && target.existingCategoryId !== null) {
+    targetCat = allCats.find((c: any) => String(c.id) === String(target.existingCategoryId));
+    if (!targetCat) throw new Error('Target category not found.');
+  } else if (target.newCategoryName !== undefined) {
+    const trimmed = target.newCategoryName.trim();
+    if (!trimmed) throw new Error('New category name cannot be empty.');
+    if (trimmed.length > 20) {
+      throw new Error('Category name must be 20 characters or fewer.');
+    }
+
+    // Reuse case-insensitive match if it already exists to prevent duplicate names
+    const existingMatch = allCats.find(
+      (c: any) => c.name.trim().toLowerCase() === trimmed.toLowerCase()
+    );
+    if (existingMatch) {
+      targetCat = existingMatch;
+    } else {
+      const { data: created, error: createErr } = await supabase
+        .from('categories')
+        .insert([{ name: trimmed, user_id: userId }])
+        .select('id, name')
+        .single();
+      if (createErr) throw new Error(createErr.message);
+      targetCat = created;
+    }
+  } else {
+    throw new Error('Specify an existing target category or a new category name.');
+  }
+
+  if (!targetCat) throw new Error('Unable to resolve target category.');
+
+  const sourcesToRemove = allCats.filter(
+    (c: any) => uniqueSourceIds.includes(String(c.id)) && String(c.id) !== String(targetCat!.id)
+  );
+
+  if (sourcesToRemove.length === 0) {
+    throw new Error('Select at least one category different from the target category.');
+  }
+
+  const removeIds = sourcesToRemove.map((c: any) => c.id);
+
+  const { data: movedRows, error: moveErr } = await supabase
+    .from('expenses')
+    .update({ category_id: targetCat.id })
+    .eq('user_id', userId)
+    .in('category_id', removeIds)
+    .select('id');
+
+  if (moveErr) throw new Error(moveErr.message);
+
+  const updatedRecurring = await updateLocalCategoryReferences(
+    userId,
+    removeIds,
+    targetCat.id,
+    targetCat.name
+  );
+
+  const { error: delErr } = await supabase
+    .from('categories')
+    .delete()
+    .eq('user_id', userId)
+    .in('id', removeIds);
+
+  if (delErr) throw new Error(delErr.message);
+
+  await fetchAndSaveCategories();
+
+  return {
+    targetCategory: targetCat,
+    mergedCategoryCount: removeIds.length,
+    movedExpenses: movedRows ? movedRows.length : 0,
+    updatedRecurring,
+  };
+}
+
+export async function cleanupUnusedCategories(
+  userId: string
+): Promise<{ deletedCount: number; deletedNames: string[] }> {
+  if (!userId) throw new Error('User ID is required.');
+
+  const stats = await getCategoryExpenseStats(userId);
+
+  // Also protect categories referenced by offline unsynced expenses
+  const offlineCatIds = new Set<string>();
+  try {
+    const localRaw = await getValueFor('expense');
+    if (localRaw) {
+      const parsed = JSON.parse(localRaw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((e: any) => {
+          if (e.category_id !== undefined && e.category_id !== null) {
+            offlineCatIds.add(String(e.category_id));
+          }
+        });
+      }
+    }
+  } catch {
+    // Ignore parse errors
+  }
+
+  const unused = stats.filter(
+    (c) => c.expenseCount === 0 && c.recurringCount === 0 && !offlineCatIds.has(String(c.id))
+  );
+
+  if (unused.length === 0) {
+    return { deletedCount: 0, deletedNames: [] };
+  }
+
+  const unusedIds = unused.map((c) => c.id);
+  const { error } = await supabase
+    .from('categories')
+    .delete()
+    .eq('user_id', userId)
+    .in('id', unusedIds);
+
+  if (error) throw new Error(error.message);
+
+  await fetchAndSaveCategories();
+
+  return {
+    deletedCount: unused.length,
+    deletedNames: unused.map((c) => c.name),
+  };
+}
+
+export async function getPaymentMethodStats(userId: string): Promise<PaymentMethodStat[]> {
+  if (!userId) throw new Error('User ID is required.');
+
+  const { data, error } = await supabase
+    .from('expenses')
+    .select('expense_method, amount')
+    .eq('user_id', userId);
+
+  if (error) throw new Error(error.message);
+
+  const map = new Map<string, { count: number; total: number }>();
+  for (const row of data || []) {
+    const method = row.expense_method && String(row.expense_method).trim()
+      ? String(row.expense_method).trim()
+      : 'Unspecified';
+    const current = map.get(method) || { count: 0, total: 0 };
+    current.count += 1;
+    current.total += Number(row.amount) || 0;
+    map.set(method, current);
+  }
+
+  return Array.from(map.entries())
+    .map(([method, val]) => ({
+      method,
+      count: val.count,
+      totalAmount: val.total,
+    }))
+    .sort((a, b) => b.count - a.count);
+}
+
+export async function bulkUpdatePaymentMethod(
+  userId: string,
+  fromMethod: string,
+  toMethod: string
+): Promise<{ updatedCount: number }> {
+  if (!userId) throw new Error('User ID is required.');
+  const trimmedTarget = toMethod.trim();
+  if (!trimmedTarget) throw new Error('Target payment method cannot be empty.');
+  if (fromMethod === trimmedTarget) {
+    throw new Error('Source and target payment methods must be different.');
+  }
+
+  let query = supabase
+    .from('expenses')
+    .update({ expense_method: trimmedTarget })
+    .eq('user_id', userId);
+
+  if (fromMethod === 'Unspecified') {
+    query = query.is('expense_method', null);
+  } else {
+    query = query.eq('expense_method', fromMethod);
+  }
+
+  const { data, error } = await query.select('id');
+  if (error) throw new Error(error.message);
+
+  return { updatedCount: data ? data.length : 0 };
+}
+
+export async function findDuplicateExpenses(userId: string): Promise<DuplicateExpenseGroup[]> {
+  if (!userId) throw new Error('User ID is required.');
+
+  const { data, error } = await supabase
+    .from('expenses')
+    .select('id, amount, expense_date, expense_method, description, category_id, category:categories(name)')
+    .eq('user_id', userId)
+    .order('expense_date', { ascending: false });
+
+  if (error) throw new Error(error.message);
+
+  const groups = new Map<string, DuplicateExpenseGroup>();
+
+  for (const row of data || []) {
+    const isoDate = String(row.expense_date || '').split('T')[0];
+    const amt = Number(row.amount) || 0;
+    const key = `${isoDate}|${row.category_id}|${amt.toFixed(2)}`;
+    const catName = (row.category as any)?.name || 'Unknown';
+
+    const existing = groups.get(key) || {
+      key,
+      date: isoDate,
+      categoryName: catName,
+      amount: amt,
+      items: [],
+    };
+    existing.items.push({
+      id: row.id,
+      amount: amt,
+      expense_date: row.expense_date,
+      expense_method: row.expense_method,
+      description: row.description,
+    });
+    groups.set(key, existing);
+  }
+
+  return Array.from(groups.values()).filter((g) => g.items.length > 1);
+}
+
+export async function deleteExpensesByIds(
+  userId: string,
+  expenseIds: (string | number)[]
+): Promise<{ deletedCount: number }> {
+  if (!userId) throw new Error('User ID is required.');
+  if (!expenseIds || expenseIds.length === 0) return { deletedCount: 0 };
+
+  const { data, error } = await supabase
+    .from('expenses')
+    .delete()
+    .eq('user_id', userId)
+    .in('id', expenseIds)
+    .select('id');
+
+  if (error) throw new Error(error.message);
+
+  return { deletedCount: data ? data.length : 0 };
 }
