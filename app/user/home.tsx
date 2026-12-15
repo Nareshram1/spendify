@@ -202,6 +202,11 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
             setCategories(data);
           }
           setRefreshAnalytics((prev) => !prev);
+          const reopen = await AsyncStorage.getItem('spendify_reopen_tutorial_v1');
+          if (reopen === 'true' && active) {
+            await AsyncStorage.removeItem('spendify_reopen_tutorial_v1');
+            setTutorialVisible(true);
+          }
         } catch (err) {
           console.log('Error refreshing categories on focus:', err);
         }

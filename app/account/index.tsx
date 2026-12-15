@@ -25,7 +25,7 @@ import {
 import * as FileSystem from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import appConfig from '../../app.json';
-import AppTutorialModal from '../components/AppTutorialModal';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 interface UserInfo {
   name: string;
@@ -41,7 +41,6 @@ function Account(): JSX.Element {
   });
   const [isDeleteModalVisible, setDeleteModalVisible] = useState(false);
   const [isExportModalVisible, setExportModalVisible] = useState(false);
-  const [isTutorialVisible, setIsTutorialVisible] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const fadeAnim = useRef(new Animated.Value(0)).current;
 
@@ -298,7 +297,13 @@ function Account(): JSX.Element {
           {/* Other Options */}
           <View style={styles.section}>
             <Text style={styles.sectionHeader}>Other Options</Text>
-            <TouchableOpacity style={styles.button} onPress={() => setIsTutorialVisible(true)}>
+            <TouchableOpacity
+              style={styles.button}
+              onPress={async () => {
+                await AsyncStorage.setItem('spendify_reopen_tutorial_v1', 'true');
+                router.back();
+              }}
+            >
               <Ionicons name="school-outline" size={20} color="#171223" />
               <Text style={styles.buttonText}>  View App Tutorial</Text>
             </TouchableOpacity>
@@ -312,10 +317,6 @@ function Account(): JSX.Element {
             </TouchableOpacity>
           </View>
 
-          <AppTutorialModal
-            visible={isTutorialVisible}
-            onClose={() => setIsTutorialVisible(false)}
-          />
           {/* Delete Modal */}
           <Modal animationType="slide" transparent={true} visible={isDeleteModalVisible} onRequestClose={cancelDeleteAccount}>
             <View style={styles.centeredView}>
