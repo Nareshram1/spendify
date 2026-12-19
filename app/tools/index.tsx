@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
   Text,
@@ -30,7 +30,8 @@ import {
   deleteExpensesByIds,
 } from '../../utils/database';
 
-type ToolTab = 'merge' | 'move' | 'cleanup' | 'payment' | 'duplicates';
+type ToolTab = 'organize' | 'cleanup' | 'payment' | 'duplicates';
+type OrganizeMode = 'merge' | 'move';
 
 const formatCurrency = (val: number) =>
   `₹${val.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
@@ -40,18 +41,19 @@ export default function AdvancedToolsScreen() {
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
   const [busy, setBusy] = useState<boolean>(false);
-  const [activeTab, setActiveTab] = useState<ToolTab>('merge');
+  const [activeTab, setActiveTab] = useState<ToolTab>('organize');
 
   const [categoryStats, setCategoryStats] = useState<CategoryStat[]>([]);
   const [paymentStats, setPaymentStats] = useState<PaymentMethodStat[]>([]);
 
-  // Merge state
+  // Organize (Merge / Move) state
+  const [organizeMode, setOrganizeMode] = useState<OrganizeMode>('merge');
+  const [catSearch, setCatSearch] = useState<string>('');
   const [selectedMergeIds, setSelectedMergeIds] = useState<string[]>([]);
   const [mergeTargetMode, setMergeTargetMode] = useState<'existing' | 'new'>('existing');
   const [mergeTargetId, setMergeTargetId] = useState<string>('');
   const [mergeNewName, setMergeNewName] = useState<string>('');
 
-  // Move state
   const [moveFromId, setMoveFromId] = useState<string>('');
   const [moveToId, setMoveToId] = useState<string>('');
   const [moveUpdateRecurring, setMoveUpdateRecurring] = useState<boolean>(true);
@@ -102,6 +104,12 @@ export default function AdvancedToolsScreen() {
     setRefreshing(false);
   }, [userID, loadAll]);
 
+  const filteredCategories = useMemo(() => {
+    const q = catSearch.trim().toLowerCase();
+    if (!q) return categoryStats;
+    return categoryStats.filter((c) => c.name.toLowerCase().includes(q));
+  }, [categoryStats, catSearch]);
+
   // ── Merge Helpers ──────────────────────────────────────────────────────────
   const toggleMergeSource = (id: string) => {
     setSelectedMergeIds((prev) =>
@@ -111,6 +119,18 @@ export default function AdvancedToolsScreen() {
       setMergeTargetId('');
     }
   };
+
+  const mergeSources = useMemo(
+    () => categoryStats.filter((c) => selectedMergeIds.includes(String(c.id))),
+    [categoryStats, selectedMergeIds]
+  );
+
+  const mergeTargetName = useMemo(() => {
+    if (mergeTargetMode === 'existing') {
+      return categoryStats.find((c) => String(c.id) === mergeTargetId)?.name || '';
+    }
+    return mergeNewName.trim();
+  }, [mergeTargetMode, categoryStats, mergeTargetId, mergeNewName]);
 
   const handleMerge = () => {
     if (selectedMergeIds.length === 0) {
@@ -136,23 +156,18 @@ export default function AdvancedToolsScreen() {
       if (selectedMergeIds.length < 2) {
         Alert.alert(
           'Select More Categories',
-          'Select at least 2 categories to club into a new category.'
+          'Select at least 2 categories to combine into a new category.'
         );
         return;
       }
     }
 
-    const sources = categoryStats.filter((c) => selectedMergeIds.includes(String(c.id)));
-    const totalExpenses = sources.reduce((sum, c) => sum + c.expenseCount, 0);
-    const totalAmt = sources.reduce((sum, c) => sum + c.totalAmount, 0);
-    const targetLabel =
-      mergeTargetMode === 'existing'
-        ? categoryStats.find((c) => String(c.id) === mergeTargetId)?.name || 'Target'
-        : mergeNewName.trim();
+    const totalExpenses = mergeSources.reduce((sum, c) => sum + c.expenseCount, 0);
+    const totalAmt = mergeSources.reduce((sum, c) => sum + c.totalAmount, 0);
 
     Alert.alert(
       'Confirm Category Merge',
-      `Combine ${sources.length} ${sources.length === 1 ? 'category' : 'categories'} (${totalExpenses} expenses · ${formatCurrency(totalAmt)}) into "${targetLabel}"?\n\nMatching recurring expenses will also be updated, and merged source categories will be removed.`,
+      `Combine ${mergeSources.length} ${mergeSources.length === 1 ? 'category' : 'categories'} (${totalExpenses} expenses · ${formatCurrency(totalAmt)}) into "${mergeTargetName}"?\n\nMatching recurring rules will be updated and source categories will be removed.`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -192,6 +207,9 @@ export default function AdvancedToolsScreen() {
   };
 
   // ── Move Helpers ───────────────────────────────────────────────────────────
+  const moveFromCat = categoryStats.find((c) => String(c.id) === moveFromId);
+  const moveToCat = categoryStats.find((c) => String(c.id) === moveToId);
+
   const handleMove = () => {
     if (!moveFromId || !moveToId) {
       Alert.alert('Select Categories', 'Choose both source and target categories.');
@@ -201,20 +219,17 @@ export default function AdvancedToolsScreen() {
       Alert.alert('Invalid Selection', 'Source and target categories must be different.');
       return;
     }
+    if (!moveFromCat || !moveToCat) return;
 
-    const fromCat = categoryStats.find((c) => String(c.id) === moveFromId);
-    const toCat = categoryStats.find((c) => String(c.id) === moveToId);
-    if (!fromCat || !toCat) return;
-
-    if (fromCat.expenseCount === 0 && fromCat.recurringCount === 0 && !moveDeleteSource) {
-      Alert.alert('Nothing to Move', `"${fromCat.name}" has 0 expenses and 0 recurring rules.`);
+    if (moveFromCat.expenseCount === 0 && moveFromCat.recurringCount === 0 && !moveDeleteSource) {
+      Alert.alert('Nothing to Move', `"${moveFromCat.name}" has 0 expenses and 0 recurring rules.`);
       return;
     }
 
     Alert.alert(
       'Confirm Move Expenses',
-      `Move ${fromCat.expenseCount} expense(s) (${formatCurrency(fromCat.totalAmount)}) from "${fromCat.name}" to "${toCat.name}"?${
-        moveDeleteSource ? `\n\n"${fromCat.name}" will be deleted afterwards.` : ''
+      `Move ${moveFromCat.expenseCount} expense(s) (${formatCurrency(moveFromCat.totalAmount)}) from "${moveFromCat.name}" to "${moveToCat.name}"?${
+        moveDeleteSource ? `\n\n"${moveFromCat.name}" will be deleted afterwards.` : ''
       }`,
       [
         { text: 'Cancel', style: 'cancel' },
@@ -232,11 +247,11 @@ export default function AdvancedToolsScreen() {
               await loadAll(userID);
               Alert.alert(
                 'Expenses Moved',
-                `Moved ${res.movedExpenses} expense(s) to "${toCat.name}".${
+                `Moved ${res.movedExpenses} expense(s) to "${moveToCat.name}".${
                   res.updatedRecurring > 0
                     ? ` Updated ${res.updatedRecurring} recurring rule(s).`
                     : ''
-                }${res.deletedSource ? ` Deleted "${fromCat.name}".` : ''}`
+                }${res.deletedSource ? ` Deleted "${moveFromCat.name}".` : ''}`
               );
             } catch (err: any) {
               Alert.alert('Move Failed', err?.message || 'Could not move expenses.');
@@ -323,10 +338,7 @@ export default function AdvancedToolsScreen() {
               setPayFrom('');
               setPayTo('');
               await loadAll(userID);
-              Alert.alert(
-                'Updated',
-                `Updated ${res.updatedCount} expense(s) to "${target}".`
-              );
+              Alert.alert('Updated', `Updated ${res.updatedCount} expense(s) to "${target}".`);
             } catch (err: any) {
               Alert.alert('Update Failed', err?.message || 'Could not update payment methods.');
             } finally {
@@ -351,6 +363,19 @@ export default function AdvancedToolsScreen() {
     }
   };
 
+  const removeDuplicateIdsLocally = (deletedIds: (string | number)[]) => {
+    const idSet = new Set(deletedIds.map(String));
+    setDuplicates((prev) => {
+      if (!prev) return prev;
+      return prev
+        .map((g) => ({
+          ...g,
+          items: g.items.filter((item) => !idSet.has(String(item.id))),
+        }))
+        .filter((g) => g.items.length > 1);
+    });
+  };
+
   const handleDeleteDuplicateItem = (group: DuplicateExpenseGroup, expenseId: string | number) => {
     Alert.alert(
       'Delete Duplicate',
@@ -364,7 +389,7 @@ export default function AdvancedToolsScreen() {
             try {
               setBusy(true);
               await deleteExpensesByIds(userID, [expenseId]);
-              await handleScanDuplicates();
+              removeDuplicateIdsLocally([expenseId]);
               await loadAll(userID);
             } catch (err: any) {
               Alert.alert('Delete Failed', err?.message || 'Could not delete expense.');
@@ -377,9 +402,37 @@ export default function AdvancedToolsScreen() {
     );
   };
 
+  const handleKeepFirstDuplicate = (group: DuplicateExpenseGroup) => {
+    const extraIds = group.items.slice(1).map((i) => i.id);
+    if (extraIds.length === 0) return;
+
+    Alert.alert(
+      'Keep 1st & Delete Rest',
+      `Keep the first ₹${group.amount} "${group.categoryName}" entry on ${group.date} and delete ${extraIds.length} duplicate(s)?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: `Delete ${extraIds.length}`,
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              setBusy(true);
+              await deleteExpensesByIds(userID, extraIds);
+              removeDuplicateIdsLocally(extraIds);
+              await loadAll(userID);
+            } catch (err: any) {
+              Alert.alert('Delete Failed', err?.message || 'Could not delete duplicates.');
+            } finally {
+              setBusy(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   const tabs: { key: ToolTab; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
-    { key: 'merge', label: 'Club / Merge', icon: 'git-merge-outline' },
-    { key: 'move', label: 'Move', icon: 'swap-horizontal-outline' },
+    { key: 'organize', label: 'Categories', icon: 'git-merge-outline' },
     { key: 'cleanup', label: 'Cleanup', icon: 'trash-outline' },
     { key: 'payment', label: 'Methods', icon: 'card-outline' },
     { key: 'duplicates', label: 'Duplicates', icon: 'copy-outline' },
@@ -395,8 +448,8 @@ export default function AdvancedToolsScreen() {
           <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
         </TouchableOpacity>
         <View style={styles.headerTextWrap}>
-          <Text style={styles.headerTitle}>Advanced Tools (Beta)</Text>
-          <Text style={styles.headerSubtitle}>Manage categories & clean up expenses</Text>
+          <Text style={styles.headerTitle}>Data & Cleanup Tools</Text>
+          <Text style={styles.headerSubtitle}>Organize categories, methods & duplicates</Text>
         </View>
       </View>
 
@@ -443,195 +496,256 @@ export default function AdvancedToolsScreen() {
             />
           }
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
-          {/* 1. MERGE CATEGORIES */}
-          {activeTab === 'merge' && (
+          {/* 1. ORGANIZE CATEGORIES (MERGE OR MOVE) */}
+          {activeTab === 'organize' && (
             <View style={styles.card}>
-              <Text style={styles.cardTitle}>Club / Merge Categories</Text>
+              <Text style={styles.cardTitle}>Organize Categories</Text>
               <Text style={styles.cardDesc}>
-                Select categories to combine into one. All expenses and recurring rules will be moved automatically.
+                Merge multiple categories into one, or move expenses from one category to another.
               </Text>
 
-              <Text style={styles.sectionLabel}>1. Select categories to merge ({selectedMergeIds.length} selected)</Text>
-              <View style={styles.chipList}>
-                {categoryStats.map((cat) => {
-                  const idStr = String(cat.id);
-                  const selected = selectedMergeIds.includes(idStr);
-                  return (
-                    <TouchableOpacity
-                      key={idStr}
-                      style={[styles.selectRow, selected && styles.selectRowActive]}
-                      onPress={() => toggleMergeSource(idStr)}
-                    >
-                      <View style={styles.rowLeft}>
-                        <Ionicons
-                          name={selected ? 'checkbox' : 'square-outline'}
-                          size={20}
-                          color={selected ? '#0ac7b8' : '#8D87A8'}
-                        />
-                        <Text style={styles.rowName}>{cat.name}</Text>
-                      </View>
-                      <Text style={styles.rowMeta}>
-                        {cat.expenseCount} exp · {formatCurrency(cat.totalAmount)}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={styles.sectionLabel}>2. Merge destination</Text>
+              {/* Mode Switcher */}
               <View style={styles.modeToggleRow}>
                 <TouchableOpacity
-                  style={[styles.modeBtn, mergeTargetMode === 'existing' && styles.modeBtnActive]}
-                  onPress={() => setMergeTargetMode('existing')}
+                  style={[styles.modeBtn, organizeMode === 'merge' && styles.modeBtnActive]}
+                  onPress={() => setOrganizeMode('merge')}
                 >
-                  <Text style={styles.modeBtnText}>Existing Category</Text>
+                  <Text style={styles.modeBtnText}>Merge Multiple</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
-                  style={[styles.modeBtn, mergeTargetMode === 'new' && styles.modeBtnActive]}
-                  onPress={() => setMergeTargetMode('new')}
+                  style={[styles.modeBtn, organizeMode === 'move' && styles.modeBtnActive]}
+                  onPress={() => setOrganizeMode('move')}
                 >
-                  <Text style={styles.modeBtnText}>New Category</Text>
+                  <Text style={styles.modeBtnText}>Move One</Text>
                 </TouchableOpacity>
               </View>
 
-              {mergeTargetMode === 'existing' ? (
-                <View style={styles.targetChipsWrap}>
-                  {categoryStats
-                    .filter((c) => !selectedMergeIds.includes(String(c.id)))
-                    .map((cat) => {
+              {/* Search Bar */}
+              {categoryStats.length > 6 && (
+                <View style={styles.searchWrap}>
+                  <Ionicons name="search" size={16} color="#8D87A8" />
+                  <TextInput
+                    style={styles.searchInput}
+                    placeholder="Filter categories..."
+                    placeholderTextColor="#7E7899"
+                    value={catSearch}
+                    onChangeText={setCatSearch}
+                  />
+                  {catSearch.length > 0 && (
+                    <TouchableOpacity onPress={() => setCatSearch('')}>
+                      <Ionicons name="close-circle" size={16} color="#8D87A8" />
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+
+              {organizeMode === 'merge' ? (
+                <>
+                  <Text style={styles.sectionLabel}>
+                    1. Select categories to merge ({selectedMergeIds.length} selected)
+                  </Text>
+                  <View style={styles.chipList}>
+                    {filteredCategories.map((cat) => {
                       const idStr = String(cat.id);
-                      const active = mergeTargetId === idStr;
+                      const selected = selectedMergeIds.includes(idStr);
                       return (
                         <TouchableOpacity
                           key={idStr}
-                          style={[styles.pillChip, active && styles.pillChipActive]}
-                          onPress={() => setMergeTargetId(idStr)}
+                          style={[styles.selectRow, selected && styles.selectRowActive]}
+                          onPress={() => toggleMergeSource(idStr)}
                         >
-                          <Text style={[styles.pillChipText, active && styles.pillChipTextActive]}>
-                            {cat.name}
+                          <View style={styles.rowLeft}>
+                            <Ionicons
+                              name={selected ? 'checkbox' : 'square-outline'}
+                              size={20}
+                              color={selected ? '#0ac7b8' : '#8D87A8'}
+                            />
+                            <Text style={styles.rowName}>{cat.name}</Text>
+                          </View>
+                          <Text style={styles.rowMeta}>
+                            {cat.expenseCount} exp · {formatCurrency(cat.totalAmount)}
                           </Text>
                         </TouchableOpacity>
                       );
                     })}
-                </View>
-              ) : (
-                <TextInput
-                  style={styles.input}
-                  placeholder="Enter new category name (max 20 chars)"
-                  placeholderTextColor="#7E7899"
-                  value={mergeNewName}
-                  maxLength={20}
-                  onChangeText={setMergeNewName}
-                />
-              )}
+                  </View>
 
-              <TouchableOpacity
-                style={[styles.primaryBtn, busy && styles.btnDisabled]}
-                onPress={handleMerge}
-                disabled={busy}
-              >
-                {busy ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Ionicons name="git-merge-outline" size={18} color="#FFFFFF" />
-                    <Text style={styles.primaryBtnText}>Merge Selected Categories</Text>
-                  </>
-                )}
-              </TouchableOpacity>
-            </View>
-          )}
-
-          {/* 2. MOVE EXPENSES */}
-          {activeTab === 'move' && (
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Move Expenses Between Categories</Text>
-              <Text style={styles.cardDesc}>
-                Transfer every expense from one category to another, optionally keeping or removing the source category.
-              </Text>
-
-              <Text style={styles.sectionLabel}>From Category</Text>
-              <View style={styles.targetChipsWrap}>
-                {categoryStats.map((cat) => {
-                  const idStr = String(cat.id);
-                  const active = moveFromId === idStr;
-                  return (
+                  <Text style={styles.sectionLabel}>2. Merge destination</Text>
+                  <View style={styles.modeToggleRow}>
                     <TouchableOpacity
-                      key={idStr}
-                      style={[styles.pillChip, active && styles.pillChipActive]}
-                      onPress={() => {
-                        setMoveFromId(idStr);
-                        if (moveToId === idStr) setMoveToId('');
-                      }}
+                      style={[styles.modeBtn, mergeTargetMode === 'existing' && styles.modeBtnActive]}
+                      onPress={() => setMergeTargetMode('existing')}
                     >
-                      <Text style={[styles.pillChipText, active && styles.pillChipTextActive]}>
-                        {cat.name} ({cat.expenseCount})
-                      </Text>
+                      <Text style={styles.modeBtnText}>Existing Category</Text>
                     </TouchableOpacity>
-                  );
-                })}
-              </View>
+                    <TouchableOpacity
+                      style={[styles.modeBtn, mergeTargetMode === 'new' && styles.modeBtnActive]}
+                      onPress={() => setMergeTargetMode('new')}
+                    >
+                      <Text style={styles.modeBtnText}>New Category</Text>
+                    </TouchableOpacity>
+                  </View>
 
-              <Text style={styles.sectionLabel}>To Category</Text>
-              <View style={styles.targetChipsWrap}>
-                {categoryStats
-                  .filter((c) => String(c.id) !== moveFromId)
-                  .map((cat) => {
-                    const idStr = String(cat.id);
-                    const active = moveToId === idStr;
-                    return (
-                      <TouchableOpacity
-                        key={idStr}
-                        style={[styles.pillChip, active && styles.pillChipActive]}
-                        onPress={() => setMoveToId(idStr)}
-                      >
-                        <Text style={[styles.pillChipText, active && styles.pillChipTextActive]}>
-                          {cat.name}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
-              </View>
+                  {mergeTargetMode === 'existing' ? (
+                    <View style={styles.targetChipsWrap}>
+                      {categoryStats
+                        .filter((c) => !selectedMergeIds.includes(String(c.id)))
+                        .map((cat) => {
+                          const idStr = String(cat.id);
+                          const active = mergeTargetId === idStr;
+                          return (
+                            <TouchableOpacity
+                              key={idStr}
+                              style={[styles.pillChip, active && styles.pillChipActive]}
+                              onPress={() => setMergeTargetId(idStr)}
+                            >
+                              <Text style={[styles.pillChipText, active && styles.pillChipTextActive]}>
+                                {cat.name}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                    </View>
+                  ) : (
+                    <TextInput
+                      style={styles.input}
+                      placeholder="Enter new category name (max 20 chars)"
+                      placeholderTextColor="#7E7899"
+                      value={mergeNewName}
+                      maxLength={20}
+                      onChangeText={setMergeNewName}
+                    />
+                  )}
 
-              <View style={styles.switchRow}>
-                <Text style={styles.switchLabel}>Update matching recurring expenses</Text>
-                <Switch
-                  value={moveUpdateRecurring}
-                  onValueChange={setMoveUpdateRecurring}
-                  trackColor={{ false: '#3A3256', true: '#0ac7b8' }}
-                  thumbColor="#FFFFFF"
-                />
-              </View>
+                  {mergeSources.length > 0 && mergeTargetName.length > 0 && (
+                    <View style={styles.previewBox}>
+                      <Text style={styles.previewTitle}>Preview</Text>
+                      <Text style={styles.previewText}>
+                        {mergeSources.map((s) => s.name).join(' + ')} → {mergeTargetName}
+                      </Text>
+                      <Text style={styles.previewSub}>
+                        Moves {mergeSources.reduce((s, c) => s + c.expenseCount, 0)} expenses (
+                        {formatCurrency(mergeSources.reduce((s, c) => s + c.totalAmount, 0))}) and removes{' '}
+                        {mergeSources.length} old {mergeSources.length === 1 ? 'category' : 'categories'}.
+                      </Text>
+                    </View>
+                  )}
 
-              <View style={styles.switchRow}>
-                <Text style={styles.switchLabel}>Delete source category after moving</Text>
-                <Switch
-                  value={moveDeleteSource}
-                  onValueChange={setMoveDeleteSource}
-                  trackColor={{ false: '#3A3256', true: '#ff6b6b' }}
-                  thumbColor="#FFFFFF"
-                />
-              </View>
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, busy && styles.btnDisabled]}
+                    onPress={handleMerge}
+                    disabled={busy}
+                  >
+                    {busy ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <Ionicons name="git-merge-outline" size={18} color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>Merge Selected Categories</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </>
+              ) : (
+                <>
+                  <Text style={styles.sectionLabel}>1. From Category</Text>
+                  <View style={styles.targetChipsWrap}>
+                    {filteredCategories.map((cat) => {
+                      const idStr = String(cat.id);
+                      const active = moveFromId === idStr;
+                      return (
+                        <TouchableOpacity
+                          key={idStr}
+                          style={[styles.pillChip, active && styles.pillChipActive]}
+                          onPress={() => {
+                            setMoveFromId(idStr);
+                            if (moveToId === idStr) setMoveToId('');
+                          }}
+                        >
+                          <Text style={[styles.pillChipText, active && styles.pillChipTextActive]}>
+                            {cat.name} ({cat.expenseCount})
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
 
-              <TouchableOpacity
-                style={[styles.primaryBtn, busy && styles.btnDisabled]}
-                onPress={handleMove}
-                disabled={busy}
-              >
-                {busy ? (
-                  <ActivityIndicator color="#FFFFFF" />
-                ) : (
-                  <>
-                    <Ionicons name="swap-horizontal" size={18} color="#FFFFFF" />
-                    <Text style={styles.primaryBtnText}>Move Expenses</Text>
-                  </>
-                )}
-              </TouchableOpacity>
+                  <Text style={styles.sectionLabel}>2. To Category</Text>
+                  <View style={styles.targetChipsWrap}>
+                    {categoryStats
+                      .filter((c) => String(c.id) !== moveFromId)
+                      .map((cat) => {
+                        const idStr = String(cat.id);
+                        const active = moveToId === idStr;
+                        return (
+                          <TouchableOpacity
+                            key={idStr}
+                            style={[styles.pillChip, active && styles.pillChipActive]}
+                            onPress={() => setMoveToId(idStr)}
+                          >
+                            <Text style={[styles.pillChipText, active && styles.pillChipTextActive]}>
+                              {cat.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                  </View>
+
+                  <View style={styles.switchRow}>
+                    <Text style={styles.switchLabel}>Update matching recurring expenses</Text>
+                    <Switch
+                      value={moveUpdateRecurring}
+                      onValueChange={setMoveUpdateRecurring}
+                      trackColor={{ false: '#3A3256', true: '#0ac7b8' }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+
+                  <View style={styles.switchRow}>
+                    <Text style={styles.switchLabel}>Delete source category after moving</Text>
+                    <Switch
+                      value={moveDeleteSource}
+                      onValueChange={setMoveDeleteSource}
+                      trackColor={{ false: '#3A3256', true: '#ff6b6b' }}
+                      thumbColor="#FFFFFF"
+                    />
+                  </View>
+
+                  {moveFromCat && moveToCat && (
+                    <View style={styles.previewBox}>
+                      <Text style={styles.previewTitle}>Preview</Text>
+                      <Text style={styles.previewText}>
+                        {moveFromCat.name} → {moveToCat.name}
+                      </Text>
+                      <Text style={styles.previewSub}>
+                        Moves {moveFromCat.expenseCount} expense(s) ({formatCurrency(moveFromCat.totalAmount)}).
+                        {moveDeleteSource ? ` "${moveFromCat.name}" will be deleted.` : ''}
+                      </Text>
+                    </View>
+                  )}
+
+                  <TouchableOpacity
+                    style={[styles.primaryBtn, busy && styles.btnDisabled]}
+                    onPress={handleMove}
+                    disabled={busy}
+                  >
+                    {busy ? (
+                      <ActivityIndicator color="#FFFFFF" />
+                    ) : (
+                      <>
+                        <Ionicons name="swap-horizontal" size={18} color="#FFFFFF" />
+                        <Text style={styles.primaryBtnText}>Move Expenses</Text>
+                      </>
+                    )}
+                  </TouchableOpacity>
+                </>
+              )}
             </View>
           )}
 
-          {/* 3. CLEANUP UNUSED CATEGORIES */}
+          {/* 2. CLEANUP UNUSED CATEGORIES */}
           {activeTab === 'cleanup' && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Clean Up Unused Categories</Text>
@@ -647,7 +761,7 @@ export default function AdvancedToolsScreen() {
                 </View>
               ) : (
                 <>
-                  <View style={styles.chipList}>
+                  <View style={[styles.chipList, { marginTop: 14 }]}>
                     {unusedCategories.map((cat) => (
                       <View key={String(cat.id)} style={styles.selectRow}>
                         <Text style={styles.rowName}>{cat.name}</Text>
@@ -676,7 +790,7 @@ export default function AdvancedToolsScreen() {
             </View>
           )}
 
-          {/* 4. NORMALIZE PAYMENT METHODS */}
+          {/* 3. NORMALIZE PAYMENT METHODS */}
           {activeTab === 'payment' && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Bulk Change Payment Method</Text>
@@ -684,7 +798,7 @@ export default function AdvancedToolsScreen() {
                 Standardize payment methods across all past expenses (e.g., rename "UPI" to "GPay").
               </Text>
 
-              <Text style={styles.sectionLabel}>From Payment Method</Text>
+              <Text style={styles.sectionLabel}>1. From Payment Method</Text>
               <View style={styles.targetChipsWrap}>
                 {paymentStats.map((stat) => {
                   const active = payFrom === stat.method;
@@ -702,7 +816,7 @@ export default function AdvancedToolsScreen() {
                 })}
               </View>
 
-              <Text style={styles.sectionLabel}>To Payment Method</Text>
+              <Text style={styles.sectionLabel}>2. To Payment Method</Text>
               <TextInput
                 style={styles.input}
                 placeholder="e.g. GPay, Cash, Credit Card"
@@ -732,6 +846,18 @@ export default function AdvancedToolsScreen() {
                   ))}
               </View>
 
+              {payFrom && payTo.trim().length > 0 && payFrom !== payTo.trim() && (
+                <View style={styles.previewBox}>
+                  <Text style={styles.previewTitle}>Preview</Text>
+                  <Text style={styles.previewText}>
+                    {payFrom} → {payTo.trim()}
+                  </Text>
+                  <Text style={styles.previewSub}>
+                    Updates {paymentStats.find((p) => p.method === payFrom)?.count || 0} expense(s).
+                  </Text>
+                </View>
+              )}
+
               <TouchableOpacity
                 style={[styles.primaryBtn, busy && styles.btnDisabled]}
                 onPress={handlePaymentNormalize}
@@ -749,7 +875,7 @@ export default function AdvancedToolsScreen() {
             </View>
           )}
 
-          {/* 5. DUPLICATE EXPENSE FINDER */}
+          {/* 4. DUPLICATE EXPENSE FINDER */}
           {activeTab === 'duplicates' && (
             <View style={styles.card}>
               <Text style={styles.cardTitle}>Duplicate Expense Finder</Text>
@@ -787,16 +913,27 @@ export default function AdvancedToolsScreen() {
                   {duplicates.map((group) => (
                     <View key={group.key} style={styles.dupGroup}>
                       <View style={styles.dupHeader}>
-                        <Text style={styles.dupTitle}>
-                          {group.categoryName} · {formatCurrency(group.amount)}
-                        </Text>
-                        <Text style={styles.dupDate}>{group.date}</Text>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.dupTitle}>
+                            {group.categoryName} · {formatCurrency(group.amount)}
+                          </Text>
+                          <Text style={styles.dupDate}>
+                            {group.date} · {group.items.length} entries
+                          </Text>
+                        </View>
+                        <TouchableOpacity
+                          style={styles.keepFirstBtn}
+                          onPress={() => handleKeepFirstDuplicate(group)}
+                          disabled={busy}
+                        >
+                          <Text style={styles.keepFirstText}>Keep 1st</Text>
+                        </TouchableOpacity>
                       </View>
                       {group.items.map((item, idx) => (
                         <View key={String(item.id)} style={styles.dupItem}>
                           <View style={styles.dupItemInfo}>
                             <Text style={styles.dupItemLabel}>
-                              #{idx + 1} · {item.expense_method || 'No method'}
+                              #{idx + 1} · {item.expense_method || 'Unspecified'}
                             </Text>
                             {item.description ? (
                               <Text style={styles.dupItemDesc} numberOfLines={1}>
@@ -920,6 +1057,23 @@ const styles = StyleSheet.create({
     marginTop: 6,
     lineHeight: 19,
   },
+  searchWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#171223',
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    height: 40,
+    marginTop: 12,
+    gap: 8,
+    borderWidth: 1,
+    borderColor: '#312A4A',
+  },
+  searchInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 13,
+  },
   sectionLabel: {
     color: '#C8BFFF',
     fontSize: 13,
@@ -963,15 +1117,15 @@ const styles = StyleSheet.create({
   },
   modeToggleRow: {
     flexDirection: 'row',
-    backgroundColor: '#28213D',
-    borderRadius: 10,
-    padding: 4,
-    marginBottom: 12,
+    gap: 8,
+    marginTop: 12,
+    marginBottom: 8,
   },
   modeBtn: {
     flex: 1,
-    paddingVertical: 8,
-    borderRadius: 8,
+    paddingVertical: 10,
+    borderRadius: 10,
+    backgroundColor: '#28213D',
     alignItems: 'center',
   },
   modeBtnActive: {
@@ -986,60 +1140,82 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 8,
-    marginBottom: 8,
+    marginTop: 4,
   },
   pillChip: {
     paddingHorizontal: 12,
     paddingVertical: 8,
-    borderRadius: 16,
+    borderRadius: 18,
     backgroundColor: '#28213D',
     borderWidth: 1,
-    borderColor: '#372E54',
+    borderColor: '#3A3256',
   },
   pillChipActive: {
-    backgroundColor: '#5A4E8E',
-    borderColor: '#C8BFFF',
+    backgroundColor: '#0ac7b8',
+    borderColor: '#0ac7b8',
   },
   pillChipText: {
-    color: '#C2BDD9',
+    color: '#D5D0ED',
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
   pillChipTextActive: {
-    color: '#FFFFFF',
+    color: '#171223',
   },
   input: {
-    backgroundColor: '#28213D',
-    color: '#FFFFFF',
+    backgroundColor: '#171223',
     borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    fontSize: 14,
-    fontFamily: 'InterSemiBold',
     borderWidth: 1,
-    borderColor: '#372E54',
+    borderColor: '#3A3256',
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    color: '#FFFFFF',
+    fontSize: 14,
     marginBottom: 10,
   },
   switchRow: {
     flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: 12,
-    paddingVertical: 4,
+    alignItems: 'center',
+    marginTop: 14,
   },
   switchLabel: {
-    color: '#E2DFF2',
+    color: '#EAE6FF',
     fontSize: 13,
     fontFamily: 'InterSemiBold',
     flex: 1,
-    marginRight: 10,
+    marginRight: 12,
+  },
+  previewBox: {
+    marginTop: 16,
+    backgroundColor: '#1A2632',
+    borderRadius: 12,
+    padding: 12,
+    borderWidth: 1,
+    borderColor: '#0ac7b8',
+    gap: 4,
+  },
+  previewTitle: {
+    color: '#0ac7b8',
+    fontSize: 11,
+    fontFamily: 'InterBold',
+    letterSpacing: 0.6,
+  },
+  previewText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontFamily: 'InterBold',
+  },
+  previewSub: {
+    color: '#B8B2D4',
+    fontSize: 12,
   },
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#0ac7b8',
+    backgroundColor: '#5A4E8E',
     borderRadius: 12,
     paddingVertical: 13,
     marginTop: 18,
@@ -1049,7 +1225,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#e05353',
+    backgroundColor: '#D9434E',
     borderRadius: 12,
     paddingVertical: 13,
     marginTop: 18,
@@ -1059,7 +1235,7 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     color: '#FFFFFF',
-    fontSize: 15,
+    fontSize: 14,
     fontFamily: 'InterBold',
   },
   emptyBox: {
@@ -1069,14 +1245,13 @@ const styles = StyleSheet.create({
   },
   emptyTitle: {
     color: '#FFFFFF',
-    fontSize: 16,
+    fontSize: 15,
     fontFamily: 'InterBold',
     marginTop: 6,
   },
   emptySub: {
     color: '#9E99B8',
-    fontSize: 13,
-    fontFamily: 'InterSemiBold',
+    fontSize: 12,
   },
   dupList: {
     marginTop: 16,
@@ -1086,48 +1261,61 @@ const styles = StyleSheet.create({
     backgroundColor: '#28213D',
     borderRadius: 12,
     padding: 12,
+    gap: 8,
   },
   dupHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    gap: 8,
   },
   dupTitle: {
-    color: '#FEAE65',
+    color: '#FFFFFF',
     fontSize: 14,
     fontFamily: 'InterBold',
   },
   dupDate: {
-    color: '#A7A2C2',
+    color: '#9E99B8',
     fontSize: 12,
-    fontFamily: 'InterSemiBold',
+    marginTop: 2,
+  },
+  keepFirstBtn: {
+    backgroundColor: '#3D325D',
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+  },
+  keepFirstText: {
+    color: '#0ac7b8',
+    fontSize: 12,
+    fontFamily: 'InterBold',
   },
   dupItem: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    backgroundColor: '#1E1830',
+    borderRadius: 8,
+    paddingHorizontal: 10,
     paddingVertical: 8,
-    borderTopWidth: 1,
-    borderTopColor: '#372E54',
   },
   dupItemInfo: {
     flex: 1,
     marginRight: 10,
   },
   dupItemLabel: {
-    color: '#FFFFFF',
-    fontSize: 13,
+    color: '#D5D0ED',
+    fontSize: 12,
     fontFamily: 'InterSemiBold',
   },
   dupItemDesc: {
-    color: '#9E99B8',
-    fontSize: 12,
+    color: '#8D87A8',
+    fontSize: 11,
     marginTop: 2,
   },
   dupDeleteBtn: {
     padding: 6,
     borderRadius: 8,
-    backgroundColor: '#3B2332',
+    backgroundColor: '#352130',
   },
 });

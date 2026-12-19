@@ -1,6 +1,72 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import NetInfo from '@react-native-community/netinfo';
 import { supabase } from './supabaseClient';
 import { getValueFor, save, saveCategory, deleteValueFor } from './secureStore';
+
+const OFFLINE_EXPENSE_QUEUE_KEY = 'offline_expenses_queue_v1';
+let activeSyncPromise: Promise<{ synced: number; failed: number; remaining: number }> | null = null;
+const syncedLocalIdsInSession = new Set<string>();
+
+export async function isDeviceOnline(): Promise<boolean> {
+  try {
+    const state = await NetInfo.fetch();
+    return Boolean(state.isConnected && state.isInternetReachable !== false);
+  } catch {
+    return true;
+  }
+}
+
+function isNetworkError(err: any): boolean {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return (
+    msg.includes('network') ||
+    msg.includes('fetch failed') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('timeout') ||
+    msg.includes('offline')
+  );
+}
+
+export async function getOfflineExpenseQueue(userId?: string): Promise<any[]> {
+  try {
+    const raw = await AsyncStorage.getItem(OFFLINE_EXPENSE_QUEUE_KEY);
+    const parsed = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(parsed) ? parsed : [];
+    if (!userId) return list;
+    return list.filter((item) => String(item.user_id) === String(userId));
+  } catch {
+    return [];
+  }
+}
+
+export async function getPendingOfflineExpenseCount(userId?: string): Promise<number> {
+  const queue = await getOfflineExpenseQueue(userId);
+  let legacyCount = 0;
+  try {
+    const legacyRaw = await getValueFor('expense');
+    if (legacyRaw) {
+      const parsed = JSON.parse(legacyRaw);
+      if (Array.isArray(parsed)) {
+        legacyCount = userId
+          ? parsed.filter((item) => String(item.user_id) === String(userId)).length
+          : parsed.length;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return queue.length + legacyCount;
+}
+
+async function enqueueOfflineExpense(expense: any): Promise<void> {
+  const queue = await getOfflineExpenseQueue();
+  queue.push({
+    ...expense,
+    _localId: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    _queuedAt: new Date().toISOString(),
+  });
+  await AsyncStorage.setItem(OFFLINE_EXPENSE_QUEUE_KEY, JSON.stringify(queue));
+}
 
 
 /**
@@ -20,16 +86,41 @@ export async function addCategory(name: string, userID: string) {
 }
 
 /**
- * Adds an expense for the user.
+ * Adds an expense for the user. Automatically queues offline when disconnected
+ * or when a network error occurs, and syncs once back online.
  * @param expense - The expense data to insert.
- * @returns Success or throws error.
+ * @returns `{ offline: boolean }` indicating whether it was queued offline.
  */
-export async function addExpense(expense: any) {
-  const { error } = await supabase
-    .from('expenses')
-    .insert([expense]);
+export async function addExpense(expense: any): Promise<{ offline: boolean }> {
+  const { _localId, _queuedAt, _pendingSync, ...cleanPayload } = expense || {};
 
-  if (error) throw new Error(error.message);
+  const online = await isDeviceOnline();
+  if (!online) {
+    await enqueueOfflineExpense(cleanPayload);
+    return { offline: true };
+  }
+
+  try {
+    const { error } = await supabase
+      .from('expenses')
+      .insert([cleanPayload]);
+
+    if (error) {
+      if (isNetworkError(error)) {
+        await enqueueOfflineExpense(cleanPayload);
+        return { offline: true };
+      }
+      throw new Error(error.message);
+    }
+
+    return { offline: false };
+  } catch (err: any) {
+    if (isNetworkError(err)) {
+      await enqueueOfflineExpense(cleanPayload);
+      return { offline: true };
+    }
+    throw err;
+  }
 }
 
 /**
@@ -108,34 +199,130 @@ export async function fetchAndSaveCategories(): Promise<any[] | null> {
  * @returns {Promise<any[] | null>} - Array of categories or null if not found.
  */
 export async function loadStoredCategories(): Promise<any[] | null> {
-  const storedCategories = await getValueFor('categories');
-  if (storedCategories) {
-    return JSON.parse(storedCategories);
+  try {
+    const asyncData = await AsyncStorage.getItem('categories');
+    if (asyncData) {
+      return JSON.parse(asyncData);
+    }
+    // One-time migration from legacy SecureStore
+    const legacyCategories = await getValueFor('categories');
+    if (legacyCategories) {
+      await AsyncStorage.setItem('categories', legacyCategories);
+      await deleteValueFor('categories').catch(() => {});
+      return JSON.parse(legacyCategories);
+    }
+  } catch (err) {
+    console.warn('Error loading stored categories:', err);
   }
   return null;
 }
 
 /**
- * Syncs locally stored expense data to Supabase and clears it from storage if successful.
- * 
- * @returns {Promise<void>}
+ * Syncs locally queued expense data to Supabase and preserves any failed items.
+ * Uses a synchronous single-flight promise lock so rapid NetInfo reconnect events
+ * never double-insert the same queued expenses.
  */
-export async function syncLocalExpenses(): Promise<void> {
-  try {
-    const localData = await getValueFor('expense');
-    if (localData) {
-      const data = JSON.parse(localData);
+export function syncLocalExpenses(): Promise<{
+  synced: number;
+  failed: number;
+  remaining: number;
+}> {
+  if (activeSyncPromise) {
+    return activeSyncPromise;
+  }
 
-      for (const item of data) {
-        await supabase.from('expenses').insert([item]);
+  activeSyncPromise = (async () => {
+    let synced = 0;
+    let failed = 0;
+
+    try {
+      const online = await isDeviceOnline();
+      if (!online) {
+        const remaining = await getOfflineExpenseQueueCountSafe();
+        return { synced: 0, failed: 0, remaining };
       }
 
-      await deleteValueFor('expense');
-      alert('Local Data synced.');
+      const queue = await getOfflineExpenseQueue();
+
+      // Drain any legacy SecureStore queue into the same sync pass
+      let legacyItems: any[] = [];
+      const legacyRaw = await getValueFor('expense');
+      if (legacyRaw) {
+        try {
+          const parsed = JSON.parse(legacyRaw);
+          if (Array.isArray(parsed)) legacyItems = parsed;
+        } catch {
+          legacyItems = [];
+        }
+      }
+
+      const combined = [...queue, ...legacyItems];
+      if (combined.length === 0) {
+        return { synced: 0, failed: 0, remaining: 0 };
+      }
+
+      const failedLegacyItems: any[] = [];
+      const newlySyncedIds = new Set<string>();
+
+      for (const item of combined) {
+        const localId = item._localId ? String(item._localId) : null;
+        if (localId && syncedLocalIdsInSession.has(localId)) {
+          newlySyncedIds.add(localId);
+          continue;
+        }
+
+        const { _localId, _queuedAt, _pendingSync, ...cleanPayload } = item;
+        const { error } = await supabase.from('expenses').insert([cleanPayload]);
+        if (error) {
+          console.warn('Failed to sync offline expense:', error.message);
+          failed += 1;
+          if (!localId) {
+            failedLegacyItems.push(item);
+          }
+        } else {
+          synced += 1;
+          if (localId) {
+            syncedLocalIdsInSession.add(localId);
+            newlySyncedIds.add(localId);
+          }
+        }
+      }
+
+      // Re-read queue so any items added mid-sync are preserved
+      const latestQueue = await getOfflineExpenseQueue();
+      const remainingQueue = [
+        ...latestQueue.filter((item) => !item._localId || !newlySyncedIds.has(String(item._localId))),
+        ...failedLegacyItems,
+      ];
+
+      if (remainingQueue.length > 0) {
+        await AsyncStorage.setItem(OFFLINE_EXPENSE_QUEUE_KEY, JSON.stringify(remainingQueue));
+      } else {
+        await AsyncStorage.removeItem(OFFLINE_EXPENSE_QUEUE_KEY);
+      }
+
+      if (legacyRaw) {
+        await deleteValueFor('expense');
+      }
+
+      return { synced, failed, remaining: remainingQueue.length };
+    } catch (error) {
+      console.error('Error syncing offline expenses with Supabase:', error);
+      const remaining = await getOfflineExpenseQueueCountSafe();
+      return { synced, failed, remaining };
+    } finally {
+      activeSyncPromise = null;
     }
-  } catch (error) {
-    alert('Error in syncing.');
-    console.error('Error syncing data with Supabase:', error);
+  })();
+
+  return activeSyncPromise;
+}
+
+async function getOfflineExpenseQueueCountSafe(): Promise<number> {
+  try {
+    return await getPendingOfflineExpenseCount();
+  } catch {
+    return 0;
   }
 }
 
@@ -188,11 +375,16 @@ export class ExpenseService {
       return { expenses: [], total: 0 };
     }
 
+    const cacheKey = `cache_expenses_${userID}_${selectedDate}`;
+    let remoteRows: any[] | null = null;
+
     try {
-      const { data, error } = await supabase
-        .from('expenses')
-        .select(
-          `
+      const online = await isDeviceOnline();
+      if (online) {
+        const { data, error } = await supabase
+          .from('expenses')
+          .select(
+            `
           id,
           amount,
           description,
@@ -200,18 +392,54 @@ export class ExpenseService {
           expense_method,
           category:categories (id, name) // Fetch category ID and name
         `
-        )
-        .eq('user_id', userID)
-        .gte('expense_date', `${selectedDate}T00:00:00.000Z`)
-        .lt('expense_date', `${selectedDate}T23:59:59.999Z`);
+          )
+          .eq('user_id', userID)
+          .gte('expense_date', `${selectedDate}T00:00:00.000Z`)
+          .lt('expense_date', `${selectedDate}T23:59:59.999Z`);
 
-      if (error) {
-        console.error('Error fetching expenses for the selected date:', error.message);
-        return { expenses: [], total: 0 };
+        if (!error && data) {
+          remoteRows = data;
+          await AsyncStorage.setItem(cacheKey, JSON.stringify(data)).catch(() => {});
+        } else if (error) {
+          console.error('Error fetching expenses for the selected date:', error.message);
+        }
       }
 
+      if (remoteRows === null) {
+        const cachedRaw = await AsyncStorage.getItem(cacheKey);
+        remoteRows = cachedRaw ? JSON.parse(cachedRaw) : [];
+      }
+
+      // Merge any pending offline expenses for this date
+      const pending = await getOfflineExpenseQueue(userID);
+      const pendingForDate = pending.filter(
+        (item) => String(item.expense_date || '').split('T')[0] === selectedDate
+      );
+
+      let storedCats: any[] = [];
+      if (pendingForDate.length > 0) {
+        storedCats = (await loadStoredCategories()) || [];
+      }
+
+      const pendingMapped = pendingForDate.map((item) => {
+        const matchedCat = storedCats.find((c) => String(c.id) === String(item.category_id));
+        return {
+          id: item._localId || `offline_${item.expense_date}`,
+          amount: Number(item.amount) || 0,
+          description: item.description ? `${item.description} (Pending sync)` : 'Pending sync',
+          expense_date: item.expense_date,
+          expense_method: item.expense_method,
+          category: {
+            id: item.category_id,
+            name: matchedCat?.name || 'Offline',
+          },
+        };
+      });
+
+      const combinedRows = [...(remoteRows || []), ...pendingMapped];
+
       // Aggregate expenses by category
-      const aggregatedExpensesMap = data.reduce((acc: Map<string, AggregatedExpense>, item: any) => {
+      const aggregatedExpensesMap = combinedRows.reduce((acc: Map<string, AggregatedExpense>, item: any) => {
         const categoryName = item.category?.name || 'Unknown';
         const categoryId = item.category?.id || '';
 
@@ -267,27 +495,45 @@ export class ExpenseService {
 
     try {
       const today = referenceDate ? new Date(referenceDate) : new Date();
+      const monthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+      const cacheKey = `cache_month_total_${userID}_${monthKey}`;
+
       const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).toISOString();
       const nextMonthStart = new Date(today.getFullYear(), today.getMonth() + 1, 1).toISOString();
 
-      const { data, error } = await supabase
-        .from('expenses')
-        .select('amount')
-        .eq('user_id', userID)
-        .gte('expense_date', startOfMonth)
-        .lt('expense_date', nextMonthStart);
+      let remoteTotal: number | null = null;
+      const online = await isDeviceOnline();
 
-      if (error) {
-        console.error('Error fetching total expenses for the current month:', error.message);
-        return 0;
+      if (online) {
+        const { data, error } = await supabase
+          .from('expenses')
+          .select('amount')
+          .eq('user_id', userID)
+          .gte('expense_date', startOfMonth)
+          .lt('expense_date', nextMonthStart);
+
+        if (!error && data) {
+          remoteTotal = data.reduce(
+            (sum: number, expense: { amount: number }) => sum + expense.amount,
+            0
+          );
+          await AsyncStorage.setItem(cacheKey, String(remoteTotal)).catch(() => {});
+        } else if (error) {
+          console.error('Error fetching total expenses for the current month:', error.message);
+        }
       }
 
-      const total = data.reduce(
-        (sum: number, expense: { amount: number }) => sum + expense.amount, 
-        0
-      );
+      if (remoteTotal === null) {
+        const cached = await AsyncStorage.getItem(cacheKey);
+        remoteTotal = cached ? Number(cached) || 0 : 0;
+      }
 
-      return total;
+      const pending = await getOfflineExpenseQueue(userID);
+      const pendingMonthTotal = pending
+        .filter((item) => String(item.expense_date || '').startsWith(monthKey))
+        .reduce((sum, item) => sum + (Number(item.amount) || 0), 0);
+
+      return remoteTotal + pendingMonthTotal;
     } catch (error) {
       console.error('Unexpected error fetching monthly expenses:', error);
       return 0;
@@ -469,14 +715,33 @@ export class UserService {
       const { data, error } = await supabase
         .from('users')
         .update({ budget: newBudget })
-        .eq('user_id', userID);
+        .eq('user_id', userID)
+        .select('user_id');
 
       if (error) {
         console.error('Error updating budget in Supabase:', error.message);
         return false;
       }
 
-      console.log('Budget successfully updated in Supabase:', data);
+      if (!data || data.length === 0) {
+        const { data: authData } = await supabase.auth.getUser();
+        const authUser = authData?.user;
+        const { error: insertErr } = await supabase.from('users').insert([
+          {
+            user_id: userID,
+            budget: newBudget,
+            email: authUser?.email || null,
+            name: authUser?.user_metadata?.full_name || 'User',
+            created_at: authUser?.created_at || new Date().toISOString(),
+          },
+        ]);
+        if (insertErr) {
+          console.error('Error inserting missing user budget row:', insertErr.message);
+          return false;
+        }
+      }
+
+      console.log('Budget successfully updated in Supabase');
       return true;
     } catch (error) {
       console.error('Unexpected error updating budget:', error);
@@ -756,8 +1021,11 @@ export async function fetchUserExpenses(userID: string, startDate: string, endDa
   const { data, error } = await supabase
     .from('expenses')
     .select(`
+      id,
       amount,
+      description,
       expense_date,
+      expense_method,
       category:categories ( name )
     `)
     .eq('user_id', userID)
@@ -803,17 +1071,33 @@ export async function fetchExpensesBetweenDates(userID: string, startDate: strin
  * @returns Promise resolving to array of category objects
  */
 export async function getCategoriesForUser(userID: string) {
-  const { data, error } = await supabase
-    .from('categories')
-    .select('*')
-    .eq('user_id', userID);
-
-  if (error) {
-    console.error('Supabase getCategoriesForUser error:', error.message);
-    throw error;
+  const online = await isDeviceOnline();
+  if (!online) {
+    return (await loadStoredCategories()) || [];
   }
 
-  return data || [];
+  try {
+    const { data, error } = await supabase
+      .from('categories')
+      .select('*')
+      .eq('user_id', userID);
+
+    if (error) {
+      console.error('Supabase getCategoriesForUser error:', error.message);
+      const cached = await loadStoredCategories();
+      if (cached) return cached;
+      throw error;
+    }
+
+    if (data) {
+      await saveCategory('categories', data).catch(() => {});
+    }
+    return data || [];
+  } catch (err) {
+    const cached = await loadStoredCategories();
+    if (cached) return cached;
+    throw err;
+  }
 }
 
 /**
@@ -822,11 +1106,35 @@ export async function getCategoriesForUser(userID: string) {
  * @returns User data or error.
  */
 export async function fetchUserInfoById(userId: string) {
-  return await supabase
+  const { data, error } = await supabase
     .from('users')
     .select('name, email, created_at')
     .eq('user_id', userId)
-    .single();
+    .maybeSingle();
+
+  if (error) {
+    return { data: null, error };
+  }
+
+  if (data) {
+    return { data, error: null };
+  }
+
+  // Self-heal if public.users row is missing for a valid authenticated user
+  const { data: authData } = await supabase.auth.getUser();
+  const authUser = authData?.user;
+  if (authUser && authUser.id === userId) {
+    const fallbackRow = {
+      user_id: userId,
+      name: authUser.user_metadata?.full_name || authUser.email?.split('@')[0] || 'User',
+      email: authUser.email || '',
+      created_at: authUser.created_at || new Date().toISOString(),
+    };
+    await supabase.from('users').insert([fallbackRow]).select('name, email, created_at').maybeSingle();
+    return { data: fallbackRow, error: null };
+  }
+
+  return { data: null, error: null };
 }
 
 /**
@@ -995,23 +1303,38 @@ async function updateLocalCategoryReferences(
     console.warn('Failed to update recurring expenses during category migration:', err);
   }
 
-  // 2. Update any offline-queued expenses in SecureStore
+  // 2. Update any offline-queued expenses in AsyncStorage (and migrate legacy SecureStore if present)
   try {
+    const queue = await getOfflineExpenseQueue();
+    if (queue.length > 0) {
+      let changed = false;
+      const next = queue.map((item: any) => {
+        if (fromSet.has(String(item.category_id))) {
+          changed = true;
+          return { ...item, category_id: toCategoryId };
+        }
+        return item;
+      });
+      if (changed) {
+        await AsyncStorage.setItem(OFFLINE_EXPENSE_QUEUE_KEY, JSON.stringify(next));
+      }
+    }
+
     const localExpenseRaw = await getValueFor('expense');
     if (localExpenseRaw) {
       const localExpenses = JSON.parse(localExpenseRaw);
       if (Array.isArray(localExpenses)) {
-        let changed = false;
-        const next = localExpenses.map((item: any) => {
-          if (fromSet.has(String(item.category_id))) {
-            changed = true;
-            return { ...item, category_id: toCategoryId };
-          }
-          return item;
-        });
-        if (changed) {
-          await save('expense', JSON.stringify(next));
-        }
+        const migrated = localExpenses.map((item: any) =>
+          fromSet.has(String(item.category_id))
+            ? { ...item, category_id: toCategoryId }
+            : item
+        );
+        const latestQueue = await getOfflineExpenseQueue();
+        await AsyncStorage.setItem(
+          OFFLINE_EXPENSE_QUEUE_KEY,
+          JSON.stringify([...latestQueue, ...migrated])
+        );
+        await deleteValueFor('expense').catch(() => {});
       }
     }
   } catch (err) {
@@ -1024,10 +1347,11 @@ async function updateLocalCategoryReferences(
 export async function getCategoryExpenseStats(userId: string): Promise<CategoryStat[]> {
   if (!userId) throw new Error('User ID is required.');
 
-  const [catsRes, expRes, recurringRaw] = await Promise.all([
+  const [catsRes, expRes, recurringRaw, offlineQueue] = await Promise.all([
     supabase.from('categories').select('id, name').eq('user_id', userId).order('name'),
     supabase.from('expenses').select('id, amount, category_id').eq('user_id', userId),
     AsyncStorage.getItem(`${RECURRING_STORAGE_PREFIX}${userId}`),
+    getOfflineExpenseQueue(userId),
   ]);
 
   if (catsRes.error) throw new Error(catsRes.error.message);
@@ -1036,6 +1360,14 @@ export async function getCategoryExpenseStats(userId: string): Promise<CategoryS
   const statsMap = new Map<string, { count: number; total: number; recurring: number }>();
 
   for (const exp of expRes.data || []) {
+    const key = String(exp.category_id);
+    const current = statsMap.get(key) || { count: 0, total: 0, recurring: 0 };
+    current.count += 1;
+    current.total += Number(exp.amount) || 0;
+    statsMap.set(key, current);
+  }
+
+  for (const exp of offlineQueue) {
     const key = String(exp.category_id);
     const current = statsMap.get(key) || { count: 0, total: 0, recurring: 0 };
     current.count += 1;
@@ -1116,6 +1448,9 @@ export async function moveExpensesBetweenCategories(
 
   let deletedSource = false;
   if (options.deleteSourceCategory) {
+    const offlineQueue = await getOfflineExpenseQueue(userId);
+    const hasOfflineRef = offlineQueue.some((e: any) => String(e.category_id) === String(fromCat.id));
+
     const { data: remaining, error: remErr } = await supabase
       .from('expenses')
       .select('id')
@@ -1124,7 +1459,7 @@ export async function moveExpensesBetweenCategories(
       .limit(1);
 
     if (remErr) throw new Error(remErr.message);
-    if (!remaining || remaining.length === 0) {
+    if ((!remaining || remaining.length === 0) && !hasOfflineRef) {
       const { error: delErr } = await supabase
         .from('categories')
         .delete()
@@ -1256,6 +1591,12 @@ export async function cleanupUnusedCategories(
   // Also protect categories referenced by offline unsynced expenses
   const offlineCatIds = new Set<string>();
   try {
+    const queue = await getOfflineExpenseQueue(userId);
+    queue.forEach((e: any) => {
+      if (e.category_id !== undefined && e.category_id !== null) {
+        offlineCatIds.add(String(e.category_id));
+      }
+    });
     const localRaw = await getValueFor('expense');
     if (localRaw) {
       const parsed = JSON.parse(localRaw);
@@ -1344,7 +1685,7 @@ export async function bulkUpdatePaymentMethod(
     .eq('user_id', userId);
 
   if (fromMethod === 'Unspecified') {
-    query = query.is('expense_method', null);
+    query = query.or('expense_method.is.null,expense_method.eq.');
   } else {
     query = query.eq('expense_method', fromMethod);
   }
@@ -1374,7 +1715,7 @@ export async function findDuplicateExpenses(userId: string): Promise<DuplicateEx
     const key = `${isoDate}|${row.category_id}|${amt.toFixed(2)}`;
     const catName = (row.category as any)?.name || 'Unknown';
 
-    const existing = groups.get(key) || {
+    const existing: DuplicateExpenseGroup = groups.get(key) || {
       key,
       date: isoDate,
       categoryName: catName,

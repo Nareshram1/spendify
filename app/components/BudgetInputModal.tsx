@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   Modal,
   View,
@@ -8,6 +8,7 @@ import {
   StyleSheet,
   Alert,
   ScrollView,
+  TouchableOpacity,
 } from 'react-native';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { UpcomingRecurringItem } from '@/utils/recurringExpenseTypes';
@@ -23,6 +24,9 @@ export interface BudgetModalProps {
   categories?: { id: string | number; name: string }[];
 }
 
+const formatCurrency = (val: number) =>
+  `₹${Math.abs(val).toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
+
 const BudgetInputModal: React.FC<BudgetModalProps> = ({
   isVisible,
   onClose,
@@ -34,12 +38,36 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
   categories = [],
 }) => {
   const [newBudget, setNewBudget] = useState<string>('');
+  const [billsExpanded, setBillsExpanded] = useState<boolean>(false);
 
-  const currentRemaining = currentBudget - monthExpense;
+  useEffect(() => {
+    if (isVisible) {
+      setNewBudget(currentBudget > 0 ? String(Math.round(currentBudget)) : '');
+      setBillsExpanded(false);
+    }
+  }, [isVisible, currentBudget]);
+
+  const parsedInput = parseFloat(newBudget);
+  const previewBudget = !isNaN(parsedInput) && parsedInput >= 0 ? parsedInput : currentBudget;
+
+  const currentRemaining = previewBudget - monthExpense;
   const isCurrentlyOver = currentRemaining < 0;
 
-  const projectedRemaining = currentBudget - (monthExpense + upcomingRecurring);
+  const projectedRemaining = previewBudget - (monthExpense + upcomingRecurring);
   const isProjectedOver = projectedRemaining < 0;
+
+  const spentPct = previewBudget > 0 ? Math.min((monthExpense / previewBudget) * 100, 100) : 0;
+  const totalCommittedPct =
+    previewBudget > 0
+      ? Math.min(((monthExpense + upcomingRecurring) / previewBudget) * 100, 100)
+      : 0;
+  const upcomingPct = Math.max(0, totalCommittedPct - spentPct);
+
+  const handleQuickAdjust = (delta: number) => {
+    const base = !isNaN(parsedInput) && parsedInput >= 0 ? parsedInput : currentBudget;
+    const next = Math.max(0, Math.round(base + delta));
+    setNewBudget(String(next));
+  };
 
   const handleSave = () => {
     const budgetValue = parseFloat(newBudget);
@@ -48,11 +76,9 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
       return;
     }
     onSaveBudget(budgetValue);
-    setNewBudget('');
   };
 
   const handleCancel = () => {
-    setNewBudget('');
     onClose();
   };
 
@@ -82,139 +108,200 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
           <ScrollView
             showsVerticalScrollIndicator={false}
             contentContainerStyle={styles.scrollContent}
+            keyboardShouldPersistTaps="handled"
           >
             {/* Modal Header */}
             <View style={styles.headerRow}>
               <View style={styles.headerTitleContainer}>
                 <Text style={styles.modalTitle}>Monthly Budget</Text>
-                <Text style={styles.modalSubtitle}>Overview & recurring breakdown</Text>
+                <Text style={styles.modalSubtitle}>Track limit, spend & upcoming bills</Text>
               </View>
               <Pressable onPress={handleCancel} hitSlop={8} style={styles.closeIconBtn}>
-                <Ionicons name="close" size={22} color="#666" />
+                <Ionicons name="close" size={20} color="#C8C3DE" />
               </Pressable>
             </View>
 
-            {/* Budget Breakdown Card */}
-            <View style={styles.breakdownCard}>
-              <View style={styles.breakdownRow}>
-                <Text style={styles.breakdownLabel}>Monthly Budget</Text>
-                <Text style={styles.breakdownValue}>₹{currentBudget.toFixed(2)}</Text>
+            {/* Hero Status Card */}
+            <View style={styles.heroCard}>
+              <View style={styles.heroTopRow}>
+                <View>
+                  <Text style={styles.heroLabel}>
+                    {isCurrentlyOver ? 'OVER BUDGET' : 'REMAINING THIS MONTH'}
+                  </Text>
+                  <Text
+                    style={[
+                      styles.heroAmount,
+                      isCurrentlyOver ? styles.overText : styles.underText,
+                    ]}
+                  >
+                    {formatCurrency(currentRemaining)}{' '}
+                    <Text style={styles.heroAmountUnit}>{isCurrentlyOver ? 'over' : 'left'}</Text>
+                  </Text>
+                </View>
+                {previewBudget > 0 && (
+                  <View style={styles.pctBadge}>
+                    <Text style={styles.pctBadgeText}>{Math.round(spentPct)}% used</Text>
+                  </View>
+                )}
               </View>
 
-              <View style={styles.breakdownRow}>
-                <Text style={styles.breakdownLabel}>Logged Expenses</Text>
-                <Text style={[styles.breakdownValue, styles.negativeText]}>
-                  -₹{monthExpense.toFixed(2)}
-                </Text>
-              </View>
+              {/* Visual Stacked Progress Bar */}
+              {previewBudget > 0 && (
+                <View style={styles.barTrack}>
+                  <View
+                    style={[
+                      styles.barSpent,
+                      {
+                        width: `${spentPct}%`,
+                        backgroundColor: isCurrentlyOver ? '#FF6B6B' : '#0ac7b8',
+                      },
+                    ]}
+                  />
+                  {upcomingPct > 0 && (
+                    <View
+                      style={[
+                        styles.barUpcoming,
+                        {
+                          width: `${upcomingPct}%`,
+                          backgroundColor: isProjectedOver ? '#FF9F43' : '#7B6CF6',
+                        },
+                      ]}
+                    />
+                  )}
+                </View>
+              )}
 
-              <View style={[styles.breakdownRow, styles.dividerRow]}>
-                <Text style={styles.breakdownLabelSub}>Current Remaining</Text>
-                <Text
-                  style={[
-                    styles.breakdownValue,
-                    isCurrentlyOver ? styles.overText : styles.underText,
-                  ]}
-                >
-                  ₹{Math.abs(currentRemaining).toFixed(2)} {isCurrentlyOver ? 'Over' : 'Left'}
-                </Text>
+              {/* 3 Compact Stat Pills */}
+              <View style={styles.statsRow}>
+                <View style={styles.statPill}>
+                  <Text style={styles.statLabel}>BUDGET</Text>
+                  <Text style={styles.statVal}>{formatCurrency(previewBudget)}</Text>
+                </View>
+                <View style={styles.statPill}>
+                  <Text style={styles.statLabel}>SPENT</Text>
+                  <Text style={[styles.statVal, styles.negativeText]}>
+                    {formatCurrency(monthExpense)}
+                  </Text>
+                </View>
+                <View style={styles.statPill}>
+                  <Text style={styles.statLabel}>AFTER BILLS</Text>
+                  <Text
+                    style={[
+                      styles.statVal,
+                      isProjectedOver ? styles.overText : styles.underText,
+                    ]}
+                  >
+                    {isProjectedOver ? '-' : ''}
+                    {formatCurrency(projectedRemaining)}
+                  </Text>
+                </View>
               </View>
 
               {upcomingRecurring > 0 && (
-                <>
-                  <View style={styles.breakdownRow}>
-                    <View style={styles.recurringLabelRow}>
-                      <MaterialIcons name="autorenew" size={15} color="#0ac7b8" />
-                      <Text style={styles.breakdownLabel}>Upcoming Recurring</Text>
-                    </View>
-                    <Text style={[styles.breakdownValue, styles.recurringValueText]}>
-                      -₹{upcomingRecurring.toFixed(2)}
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.projectedBox,
-                      isProjectedOver ? styles.projectedBoxOver : styles.projectedBoxUnder,
-                    ]}
-                  >
-                    <View style={styles.projectedHeaderRow}>
-                      <Text
-                        style={[
-                          styles.projectedLabel,
-                          isProjectedOver ? styles.projectedLabelOver : styles.projectedLabelUnder,
-                        ]}
-                      >
-                        Effective After Recurring
-                      </Text>
-                      <Text
-                        style={[
-                          styles.projectedAmount,
-                          isProjectedOver ? styles.overText : styles.underText,
-                        ]}
-                      >
-                        ₹{Math.abs(projectedRemaining).toFixed(2)}{' '}
-                        {isProjectedOver ? 'Over' : 'Left'}
-                      </Text>
-                    </View>
-                    <Text style={styles.projectedNote}>
-                      {isProjectedOver
-                        ? 'Upcoming recurring bills will exceed your monthly budget.'
-                        : 'Estimated balance after scheduled recurring bills for this month.'}
-                    </Text>
-                  </View>
-                </>
+                <View style={styles.recurringHintRow}>
+                  <MaterialIcons
+                    name="autorenew"
+                    size={14}
+                    color={isProjectedOver ? '#FF9F43' : '#A79BFF'}
+                  />
+                  <Text style={styles.recurringHintText}>
+                    Includes {formatCurrency(upcomingRecurring)} in upcoming recurring bills
+                  </Text>
+                </View>
               )}
             </View>
 
-            {/* Upcoming Recurring Items List */}
-            {upcomingItems && upcomingItems.length > 0 && (
-              <View style={styles.upcomingSection}>
-                <Text style={styles.sectionHeader}>Upcoming Bills This Month</Text>
-                {upcomingItems.map((item, index) => {
-                  const catName = getCategoryName(item.category_id);
-                  return (
-                    <View key={`${item.id}-${index}`} style={styles.upcomingItemRow}>
-                      <View style={styles.upcomingItemLeft}>
-                        <Text style={styles.upcomingItemTitle}>
-                          {item.description || catName || 'Recurring Bill'}
-                        </Text>
-                        <Text style={styles.upcomingItemDate}>
-                          Due {formatDueDate(item.dueDate)}
-                          {catName && item.description ? ` • ${catName}` : ''}
-                        </Text>
-                      </View>
-                      <Text style={styles.upcomingItemAmount}>
-                        ₹{item.amount.toFixed(2)}
-                      </Text>
-                    </View>
-                  );
-                })}
-              </View>
-            )}
-
-            {/* Update Budget Section */}
+            {/* Quick Edit Budget Section */}
             <View style={styles.updateSection}>
-              <Text style={styles.sectionHeader}>Update Budget</Text>
-              <TextInput
-                style={styles.budgetInput}
-                keyboardType="numeric"
-                placeholder={currentBudget > 0 ? `Current: ₹${currentBudget.toFixed(0)}` : 'Enter budget amount'}
-                placeholderTextColor="#999"
-                value={newBudget}
-                onChangeText={setNewBudget}
-                maxLength={10}
-              />
+              <Text style={styles.sectionHeader}>Set Monthly Limit</Text>
+              <View style={styles.inputRow}>
+                <Text style={styles.currencyPrefix}>₹</Text>
+                <TextInput
+                  style={styles.budgetInput}
+                  keyboardType="numeric"
+                  placeholder="Enter amount"
+                  placeholderTextColor="#7E7899"
+                  value={newBudget}
+                  onChangeText={setNewBudget}
+                  maxLength={10}
+                />
+                {newBudget.length > 0 && (
+                  <TouchableOpacity onPress={() => setNewBudget('')} hitSlop={8}>
+                    <Ionicons name="close-circle" size={18} color="#7E7899" />
+                  </TouchableOpacity>
+                )}
+              </View>
+
+              <View style={styles.quickChipsRow}>
+                {[-1000, 1000, 2000, 5000].map((delta) => (
+                  <TouchableOpacity
+                    key={delta}
+                    style={styles.quickChip}
+                    onPress={() => handleQuickAdjust(delta)}
+                  >
+                    <Text style={styles.quickChipText}>
+                      {delta > 0 ? `+₹${delta / 1000}k` : `-₹${Math.abs(delta) / 1000}k`}
+                    </Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
 
               <View style={styles.modalButtonContainer}>
-                <Pressable onPress={handleSave} style={[styles.modalButton, styles.saveButton]}>
-                  <Text style={styles.modalButtonText}>Save Budget</Text>
-                </Pressable>
                 <Pressable onPress={handleCancel} style={[styles.modalButton, styles.cancelButton]}>
-                  <Text style={styles.modalButtonText}>Cancel</Text>
+                  <Text style={styles.cancelButtonText}>Cancel</Text>
+                </Pressable>
+                <Pressable onPress={handleSave} style={[styles.modalButton, styles.saveButton]}>
+                  <Text style={styles.saveButtonText}>Save Budget</Text>
                 </Pressable>
               </View>
             </View>
+
+            {/* Collapsible Upcoming Bills */}
+            {upcomingItems && upcomingItems.length > 0 && (
+              <View style={styles.upcomingSection}>
+                <TouchableOpacity
+                  style={styles.upcomingHeaderBtn}
+                  onPress={() => setBillsExpanded((prev) => !prev)}
+                  activeOpacity={0.75}
+                >
+                  <View style={styles.upcomingHeaderLeft}>
+                    <MaterialIcons name="autorenew" size={16} color="#0ac7b8" />
+                    <Text style={styles.upcomingHeaderTitle}>
+                      Upcoming Bills ({upcomingItems.length}) · {formatCurrency(upcomingRecurring)}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={billsExpanded ? 'chevron-up' : 'chevron-down'}
+                    size={18}
+                    color="#A7A2C2"
+                  />
+                </TouchableOpacity>
+
+                {billsExpanded && (
+                  <View style={styles.upcomingList}>
+                    {upcomingItems.map((item, index) => {
+                      const catName = getCategoryName(item.category_id);
+                      return (
+                        <View key={`${item.id}-${index}`} style={styles.upcomingItemRow}>
+                          <View style={styles.upcomingItemLeft}>
+                            <Text style={styles.upcomingItemTitle} numberOfLines={1}>
+                              {item.description || catName || 'Recurring Bill'}
+                            </Text>
+                            <Text style={styles.upcomingItemDate}>
+                              Due {formatDueDate(item.dueDate)}
+                              {catName && item.description ? ` · ${catName}` : ''}
+                            </Text>
+                          </View>
+                          <Text style={styles.upcomingItemAmount}>
+                            ₹{item.amount.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                          </Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                )}
+              </View>
+            )}
           </ScrollView>
         </View>
       </View>
@@ -229,211 +316,277 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.6)',
+    backgroundColor: 'rgba(8, 6, 15, 0.78)',
   },
   modalContainer: {
-    width: '88%',
-    maxHeight: '85%',
-    backgroundColor: 'white',
-    borderRadius: 20,
-    padding: 20,
+    width: '90%',
+    maxHeight: '88%',
+    backgroundColor: '#1E1930',
+    borderRadius: 22,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: '#312A4A',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.35,
+    shadowRadius: 12,
+    elevation: 10,
   },
   scrollContent: {
-    paddingBottom: 10,
+    paddingBottom: 4,
+    gap: 14,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 16,
+    alignItems: 'center',
   },
   headerTitleContainer: {
     flex: 1,
   },
   modalTitle: {
     fontSize: 20,
-    fontWeight: 'bold',
-    color: '#171223',
+    fontFamily: 'InterBold',
+    color: '#FFFFFF',
   },
   modalSubtitle: {
     fontSize: 12,
-    color: '#666',
+    color: '#9E99B8',
     marginTop: 2,
   },
   closeIconBtn: {
-    padding: 4,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: '#2B2442',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  breakdownCard: {
-    backgroundColor: '#F8F9FB',
-    borderRadius: 14,
+  heroCard: {
+    backgroundColor: '#26203B',
+    borderRadius: 16,
     padding: 14,
-    marginBottom: 16,
+    gap: 12,
     borderWidth: 1,
-    borderColor: '#ECEEF2',
+    borderColor: '#342D4E',
   },
-  breakdownRow: {
+  heroTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 5,
+    alignItems: 'flex-start',
   },
-  dividerRow: {
-    borderTopWidth: 1,
-    borderTopColor: '#E5E8EC',
-    marginTop: 6,
-    paddingTop: 8,
+  heroLabel: {
+    color: '#9E99B8',
+    fontSize: 10,
+    fontFamily: 'InterSemiBold',
+    letterSpacing: 0.8,
   },
-  breakdownLabel: {
+  heroAmount: {
+    fontSize: 26,
+    fontFamily: 'InterBold',
+    marginTop: 2,
+  },
+  heroAmountUnit: {
     fontSize: 14,
-    color: '#555',
+    fontFamily: 'InterSemiBold',
   },
-  breakdownLabelSub: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#333',
+  pctBadge: {
+    backgroundColor: '#332C4D',
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
   },
-  breakdownValue: {
-    fontSize: 15,
-    fontWeight: 'bold',
-    color: '#171223',
+  pctBadgeText: {
+    color: '#D5D0ED',
+    fontSize: 11,
+    fontFamily: 'InterSemiBold',
+  },
+  barTrack: {
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: '#171223',
+    flexDirection: 'row',
+    overflow: 'hidden',
+  },
+  barSpent: {
+    height: '100%',
+  },
+  barUpcoming: {
+    height: '100%',
+    opacity: 0.85,
+  },
+  statsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  statPill: {
+    flex: 1,
+    backgroundColor: '#1B162B',
+    borderRadius: 10,
+    paddingVertical: 8,
+    paddingHorizontal: 8,
+  },
+  statLabel: {
+    color: '#8D87A8',
+    fontSize: 9,
+    fontFamily: 'InterSemiBold',
+    letterSpacing: 0.6,
+  },
+  statVal: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontFamily: 'InterBold',
+    marginTop: 3,
   },
   negativeText: {
-    color: '#D9534F',
-  },
-  underText: {
-    color: '#0aa194',
+    color: '#FF8A8A',
   },
   overText: {
-    color: '#E63946',
+    color: '#FF6B6B',
   },
-  recurringLabelRow: {
+  underText: {
+    color: '#0ac7b8',
+  },
+  recurringHintRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 4,
+    gap: 6,
   },
-  recurringValueText: {
-    color: '#0aa194',
-  },
-  projectedBox: {
-    marginTop: 10,
-    padding: 10,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  projectedBoxUnder: {
-    backgroundColor: 'rgba(10, 199, 184, 0.08)',
-    borderColor: 'rgba(10, 199, 184, 0.25)',
-  },
-  projectedBoxOver: {
-    backgroundColor: 'rgba(230, 57, 70, 0.08)',
-    borderColor: 'rgba(230, 57, 70, 0.25)',
-  },
-  projectedHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  projectedLabel: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  projectedLabelUnder: {
-    color: '#087c71',
-  },
-  projectedLabelOver: {
-    color: '#C92A2A',
-  },
-  projectedAmount: {
-    fontSize: 15,
-    fontWeight: 'bold',
-  },
-  projectedNote: {
+  recurringHintText: {
+    color: '#B8B2D4',
     fontSize: 11,
-    color: '#777',
-    marginTop: 4,
+    flex: 1,
   },
-  upcomingSection: {
-    marginBottom: 16,
+  updateSection: {
+    gap: 10,
   },
   sectionHeader: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#333',
-    marginBottom: 8,
+    fontSize: 13,
+    fontFamily: 'InterBold',
+    color: '#D5D0ED',
+  },
+  inputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#171223',
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#3A3256',
+    paddingHorizontal: 14,
+    height: 48,
+  },
+  currencyPrefix: {
+    color: '#0ac7b8',
+    fontSize: 18,
+    fontFamily: 'InterBold',
+    marginRight: 8,
+  },
+  budgetInput: {
+    flex: 1,
+    color: '#FFFFFF',
+    fontSize: 17,
+    fontFamily: 'InterBold',
+  },
+  quickChipsRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  quickChip: {
+    flex: 1,
+    backgroundColor: '#2B2442',
+    paddingVertical: 8,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  quickChipText: {
+    color: '#C8BFFF',
+    fontSize: 12,
+    fontFamily: 'InterSemiBold',
+  },
+  modalButtonContainer: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  modalButton: {
+    flex: 1,
+    height: 46,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  saveButton: {
+    backgroundColor: '#0ac7b8',
+  },
+  cancelButton: {
+    backgroundColor: '#2B2442',
+  },
+  saveButtonText: {
+    color: '#171223',
+    fontSize: 15,
+    fontFamily: 'InterBold',
+  },
+  cancelButtonText: {
+    color: '#D5D0ED',
+    fontSize: 15,
+    fontFamily: 'InterSemiBold',
+  },
+  upcomingSection: {
+    backgroundColor: '#26203B',
+    borderRadius: 14,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#342D4E',
+  },
+  upcomingHeaderBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  upcomingHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  upcomingHeaderTitle: {
+    color: '#EAE6FF',
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
+  },
+  upcomingList: {
+    paddingHorizontal: 14,
+    paddingBottom: 10,
+    gap: 6,
   },
   upcomingItemRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#FAFAFC',
+    backgroundColor: '#1B162B',
+    borderRadius: 10,
+    paddingHorizontal: 10,
     paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    marginBottom: 6,
-    borderWidth: 1,
-    borderColor: '#EFEFEF',
   },
   upcomingItemLeft: {
     flex: 1,
     marginRight: 10,
   },
   upcomingItemTitle: {
+    color: '#FFFFFF',
     fontSize: 13,
-    fontWeight: '600',
-    color: '#222',
+    fontFamily: 'InterSemiBold',
   },
   upcomingItemDate: {
+    color: '#8D87A8',
     fontSize: 11,
-    color: '#777',
     marginTop: 2,
   },
   upcomingItemAmount: {
-    fontSize: 14,
-    fontWeight: 'bold',
-    color: '#171223',
-  },
-  updateSection: {
-    marginTop: 4,
-  },
-  budgetInput: {
-    width: '100%',
-    height: 48,
-    borderColor: '#D8DCE3',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    fontSize: 16,
-    textAlign: 'center',
-    color: '#171223',
-    backgroundColor: '#FAFAFA',
-    marginBottom: 14,
-  },
-  modalButtonContainer: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: 10,
-  },
-  modalButton: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  saveButton: {
-    backgroundColor: '#0ac7b8',
-  },
-  cancelButton: {
-    backgroundColor: '#A0A0A0',
-  },
-  modalButtonText: {
-    color: 'white',
-    fontSize: 15,
-    fontWeight: 'bold',
+    color: '#0ac7b8',
+    fontSize: 13,
+    fontFamily: 'InterBold',
   },
 });

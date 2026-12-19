@@ -9,9 +9,17 @@ export interface CategorySlice {
   color: string;
 }
 
+export interface CategoryDetail {
+  count: number;
+  avg: number;
+  methods: { method: string; amount: number; count: number }[];
+  topItems: { label: string; amount: number; method: string; date: string }[];
+}
+
 interface CategoryBreakdownChartProps {
   categories: CategorySlice[];
   totalSum: number;
+  categoryDetails?: Record<string, CategoryDetail>;
 }
 
 const MAX_VISIBLE_DEFAULT = 5;
@@ -27,8 +35,10 @@ const formatCurrency = (value: number) =>
 const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
   categories,
   totalSum,
+  categoryDetails,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const [openCategory, setOpenCategory] = useState<string | null>(null);
 
   const sorted = [...categories]
     .filter((item) => item.amount > 0)
@@ -115,18 +125,40 @@ const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
       <View style={styles.listContainer}>
         {visibleRows.map((item, index) => {
           const pct = (item.amount / totalSum) * 100;
+          const detail = categoryDetails?.[item.name];
+          const isRowOpen = openCategory === item.name && Boolean(detail);
           return (
-            <View key={`${item.name}-${index}`} style={styles.row}>
+            <TouchableOpacity
+              key={`${item.name}-${index}`}
+              style={styles.row}
+              activeOpacity={detail ? 0.78 : 1}
+              onPress={() => {
+                if (!detail) return;
+                setOpenCategory((prev) => (prev === item.name ? null : item.name));
+              }}
+            >
               <View style={styles.rowHeader}>
                 <View style={styles.rowLeft}>
                   <View style={[styles.dot, { backgroundColor: item.color }]} />
                   <Text style={styles.categoryName} numberOfLines={1}>
                     {item.name}
                   </Text>
+                  {detail && (
+                    <Text style={styles.txnBadge}>
+                      {detail.count}
+                    </Text>
+                  )}
                 </View>
                 <View style={styles.rowRight}>
                   <Text style={styles.amountText}>{formatCurrency(item.amount)}</Text>
                   <Text style={styles.pctText}>{pct.toFixed(1)}%</Text>
+                  {detail && (
+                    <Ionicons
+                      name={isRowOpen ? 'chevron-up' : 'chevron-down'}
+                      size={14}
+                      color="#8D87A8"
+                    />
+                  )}
                 </View>
               </View>
               <View style={styles.barTrack}>
@@ -140,7 +172,42 @@ const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
                   ]}
                 />
               </View>
-            </View>
+
+              {isRowOpen && detail && (
+                <View style={styles.detailBox}>
+                  <View style={styles.detailMetaRow}>
+                    <Text style={styles.detailMetaText}>
+                      {detail.count} {detail.count === 1 ? 'transaction' : 'transactions'} · Avg {formatCurrency(detail.avg)}
+                    </Text>
+                  </View>
+
+                  {detail.methods.length > 0 && (
+                    <View style={styles.methodPillsRow}>
+                      {detail.methods.map((m) => (
+                        <View key={m.method} style={styles.methodPill}>
+                          <Text style={styles.methodPillText}>
+                            {m.method}: {formatCurrency(m.amount)}
+                          </Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+
+                  {detail.topItems.length > 0 && (
+                    <View style={styles.topItemsList}>
+                      {detail.topItems.map((entry, idx) => (
+                        <View key={`${entry.label}-${idx}`} style={styles.topItemRow}>
+                          <Text style={styles.topItemLabel} numberOfLines={1}>
+                            • {entry.label}
+                          </Text>
+                          <Text style={styles.topItemAmount}>{formatCurrency(entry.amount)}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              )}
+            </TouchableOpacity>
           );
         })}
 
@@ -280,6 +347,69 @@ const styles = StyleSheet.create({
   toggleBtnText: {
     color: '#C8BFFF',
     fontSize: 13,
+    fontFamily: 'InterSemiBold',
+  },
+  txnBadge: {
+    marginLeft: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 8,
+    backgroundColor: '#2E2747',
+    color: '#B8B2D4',
+    fontSize: 11,
+    fontFamily: 'InterSemiBold',
+    overflow: 'hidden',
+  },
+  detailBox: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: '#2E2747',
+    gap: 8,
+  },
+  detailMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  detailMetaText: {
+    color: '#A7A2C2',
+    fontSize: 12,
+    fontFamily: 'InterSemiBold',
+  },
+  methodPillsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  methodPill: {
+    backgroundColor: '#2B2442',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 8,
+  },
+  methodPillText: {
+    color: '#D5D0ED',
+    fontSize: 11,
+    fontFamily: 'InterSemiBold',
+  },
+  topItemsList: {
+    gap: 4,
+  },
+  topItemRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 8,
+  },
+  topItemLabel: {
+    color: '#B8B2D4',
+    fontSize: 12,
+    flex: 1,
+  },
+  topItemAmount: {
+    color: '#FFFFFF',
+    fontSize: 12,
     fontFamily: 'InterSemiBold',
   },
 });

@@ -10,7 +10,10 @@ import {
   deleteCategory,
   renameCategory,
   fetchAndSaveCategories,
+  syncLocalExpenses,
+  getPendingOfflineExpenseCount,
 } from '../../utils/database';
+import NetInfo from '@react-native-community/netinfo';
 import { deleteValueFor, getValueFor, save } from '../../utils/secureStore';
 import { router, useFocusEffect } from 'expo-router';
 import { Ionicons, Feather, MaterialIcons } from '@expo/vector-icons';
@@ -41,6 +44,9 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   const [isModalVisible, setIsModalVisible] = useState(false);
   const [profileModalVisible, setProfileModalVisible] = useState<boolean | any>(false);
   const [tutorialVisible, setTutorialVisible] = useState(false);
+  const [isOffline, setIsOffline] = useState(false);
+  const [pendingSyncCount, setPendingSyncCount] = useState(0);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [refreshAnalytics, setRefreshAnalytics] = useState<boolean>(false);
   const [categoryToDelete, setCategoryToDelete] = useState<Category | null>(null);
   const [renameCategoryName, setRenameCategoryName] = useState('');
@@ -104,6 +110,50 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
     checkFirstTimeTutorial();
   }, []);
 
+  const handleManualSync = useCallback(async () => {
+    if (!userID || isSyncing) return;
+    setIsSyncing(true);
+    try {
+      const res = await syncLocalExpenses();
+      const remaining = await getPendingOfflineExpenseCount(userID);
+      setPendingSyncCount(remaining);
+      if (res.synced > 0) {
+        setRefreshAnalytics((prev) => !prev);
+      }
+    } catch (err) {
+      console.log('Sync error:', err);
+    } finally {
+      setIsSyncing(false);
+    }
+  }, [userID, isSyncing]);
+
+  useEffect(() => {
+    if (!userID) return;
+
+    const refreshPending = async () => {
+      const count = await getPendingOfflineExpenseCount(userID);
+      setPendingSyncCount(count);
+    };
+    refreshPending();
+
+    const unsubscribe = NetInfo.addEventListener(async (state) => {
+      const online = Boolean(state.isConnected && state.isInternetReachable !== false);
+      setIsOffline(!online);
+      if (online) {
+        const res = await syncLocalExpenses();
+        const remaining = await getPendingOfflineExpenseCount(userID);
+        setPendingSyncCount(remaining);
+        if (res.synced > 0) {
+          setRefreshAnalytics((prev) => !prev);
+        }
+      } else {
+        await refreshPending();
+      }
+    });
+
+    return () => unsubscribe();
+  }, [userID]);
+
   const handleCloseTutorial = async () => {
     setTutorialVisible(false);
     try {
@@ -165,7 +215,15 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       setIsLoading(true);
       try {
         const data = await getCategoriesForUser(userID);
-        const storedOrder = await getValueFor(`categoryOrder_${userID}`);
+        let storedOrder = await AsyncStorage.getItem(`categoryOrder_${userID}`);
+        if (!storedOrder) {
+          const legacyOrder = await getValueFor(`categoryOrder_${userID}`);
+          if (legacyOrder) {
+            storedOrder = legacyOrder;
+            await AsyncStorage.setItem(`categoryOrder_${userID}`, legacyOrder);
+            await deleteValueFor(`categoryOrder_${userID}`).catch(() => {});
+          }
+        }
         if (storedOrder) {
           const orderedIds = JSON.parse(storedOrder);
           const orderedCategories = orderedIds.map((id: number) => data.find(cat => cat.id === id)).filter(Boolean);
@@ -192,7 +250,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
         try {
           const data = await getCategoriesForUser(userID);
           if (!active) return;
-          const storedOrder = await getValueFor(`categoryOrder_${userID}`);
+          const storedOrder = await AsyncStorage.getItem(`categoryOrder_${userID}`);
           if (storedOrder) {
             const orderedIds = JSON.parse(storedOrder);
             const orderedCategories = orderedIds.map((id: number) => data.find(cat => cat.id === id)).filter(Boolean);
@@ -271,7 +329,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
       const updatedCategories = [...categories, ...data];
       setCategories(updatedCategories);
       const ids = updatedCategories.map(cat => cat.id);
-      await save(`categoryOrder_${userID}`, JSON.stringify(ids));
+      await AsyncStorage.setItem(`categoryOrder_${userID}`, JSON.stringify(ids));
       setNewCategory('');
       setIsCreatingCategory(false);
     } catch (error: any) {
@@ -302,7 +360,11 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
         expense_date: isCustomDate ? `${date}T10:00:00.000Z` : date,
         description: expenseDescription.trim() ? expenseDescription.trim() : null,
       };
-      await addExpense(sendData);
+      const result = await addExpense(sendData);
+      if (result?.offline) {
+        const count = await getPendingOfflineExpenseCount(userID);
+        setPendingSyncCount(count);
+      }
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
       await SuccessPlaySound();
       setAmount('');
@@ -392,7 +454,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 const updatedCategories = categories.filter(category => category.id !== categoryToDelete.id);
                 setCategories(updatedCategories);
                 const updatedIds = updatedCategories.map(cat => cat.id);
-                await save(`categoryOrder_${userID}`, JSON.stringify(updatedIds));
+                await AsyncStorage.setItem(`categoryOrder_${userID}`, JSON.stringify(updatedIds));
                 setCategoryToDelete(null);
                 setIsModalVisible(false);
                 Alert.alert('Success', 'Category deleted successfully');
@@ -409,7 +471,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   const handleDragEnd = useCallback(async ({ data }: { data: Category[]; }) => {
     setCategories(data);
     const ids = data.map(cat => cat.id);
-    await save(`categoryOrder_${userID}`, JSON.stringify(ids));
+    await AsyncStorage.setItem(`categoryOrder_${userID}`, JSON.stringify(ids));
   }, [userID]);
   const renderCategoryItem = useCallback(({ item, drag, isActive }: { item: Category, drag: () => void, isActive: boolean; }) => {
     const handleCategoryPress = () => {
@@ -502,6 +564,31 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   return (
     <GestureHandlerRootView style={styles.container}>
       <AppBar setProfileModalVisible={setProfileModalVisible} />
+      {(isOffline || pendingSyncCount > 0) && (
+        <View style={[styles.syncBanner, isOffline ? styles.syncBannerOffline : styles.syncBannerOnline]}>
+          <View style={styles.syncBannerLeft}>
+            <Ionicons
+              name={isOffline ? 'cloud-offline-outline' : 'cloud-upload-outline'}
+              size={16}
+              color={isOffline ? '#FEAE65' : '#0ac7b8'}
+            />
+            <Text style={styles.syncBannerText}>
+              {isOffline
+                ? `Offline mode${pendingSyncCount > 0 ? ` · ${pendingSyncCount} pending sync` : ' · Changes saved locally'}`
+                : `${pendingSyncCount} offline ${pendingSyncCount === 1 ? 'expense' : 'expenses'} ready to sync`}
+            </Text>
+          </View>
+          {!isOffline && pendingSyncCount > 0 && (
+            <TouchableOpacity
+              onPress={handleManualSync}
+              disabled={isSyncing}
+              style={styles.syncNowBtn}
+            >
+              <Text style={styles.syncNowText}>{isSyncing ? 'Syncing...' : 'Sync Now'}</Text>
+            </TouchableOpacity>
+          )}
+        </View>
+      )}
       {!isBottomSheetOpen && (
         <Analytics refresh={refreshAnalytics} />
       )}
@@ -819,9 +906,10 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 setProfileModalVisible(false);
                 router.push("/tools");
               }}
+              disabled={true}
             >
               <MaterialIcons name="build" size={20} color="#333" />
-              <Text style={styles.manageAccountButtonText}>Advanced Tools (Beta)</Text>
+              <Text style={styles.manageAccountButtonText}>Tools (🚧🔜)</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.manageAccountButton}
@@ -1475,5 +1563,48 @@ const styles = StyleSheet.create({
     color: 'white',
     fontSize: 16,
     fontWeight: '600',
+  },
+  syncBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 16,
+    marginBottom: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  syncBannerOffline: {
+    backgroundColor: 'rgba(254, 174, 101, 0.12)',
+    borderColor: 'rgba(254, 174, 101, 0.35)',
+  },
+  syncBannerOnline: {
+    backgroundColor: 'rgba(10, 199, 184, 0.12)',
+    borderColor: 'rgba(10, 199, 184, 0.35)',
+  },
+  syncBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flex: 1,
+  },
+  syncBannerText: {
+    color: '#FFFFFF',
+    fontSize: 12.5,
+    fontWeight: '500',
+    flexShrink: 1,
+  },
+  syncNowBtn: {
+    backgroundColor: '#0ac7b8',
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
+    marginLeft: 8,
+  },
+  syncNowText: {
+    color: '#171223',
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

@@ -1,4 +1,4 @@
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, Pressable } from 'react-native';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, Pressable, Alert } from 'react-native';
 import React, { useState } from 'react';
 import { Ionicons } from '@expo/vector-icons';
 import { signUpUser } from '../utils/auth';
@@ -10,18 +10,30 @@ const SignUp = () => {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
   const handleSignUp = async () => {
+    const trimmedName = fullName.trim();
+    const trimmedEmail = email.trim();
+    if (!trimmedName || !trimmedEmail || !password) {
+      Alert.alert('Missing Fields', 'Please fill in your name, email, and password.');
+      return;
+    }
+    if (password.length < 6) {
+      Alert.alert('Weak Password', 'Password must be at least 6 characters.');
+      return;
+    }
     if (password !== confirmPassword) {
-      alert('Passwords do not match');
+      Alert.alert('Password Mismatch', 'Passwords do not match.');
       return;
     }
 
     try {
-      await signUpUser(email, password, fullName);
+      await signUpUser(trimmedEmail, password, trimmedName);
       router.replace('/');
     } catch (error: any) {
-      alert(error.message);
+      Alert.alert('Sign Up Failed', error?.message || 'Unable to create account.');
     }
   };
 
@@ -62,8 +74,15 @@ const SignUp = () => {
             placeholderTextColor="white"
             onChangeText={setPassword}
             value={password}
-            secureTextEntry
+            secureTextEntry={!showPassword}
           />
+          <TouchableOpacity
+            onPress={() => setShowPassword((prev) => !prev)}
+            style={styles.icon}
+            hitSlop={8}
+          >
+            <Ionicons name={showPassword ? 'eye-off' : 'eye'} size={22} color="white" />
+          </TouchableOpacity>
         </View>
         <View style={styles.inputContainer}>
           <Ionicons name="lock-closed" size={24} color="white" style={styles.icon} />
@@ -73,8 +92,15 @@ const SignUp = () => {
             placeholderTextColor="white"
             onChangeText={setConfirmPassword}
             value={confirmPassword}
-            secureTextEntry
+            secureTextEntry={!showConfirmPassword}
           />
+          <TouchableOpacity
+            onPress={() => setShowConfirmPassword((prev) => !prev)}
+            style={styles.icon}
+            hitSlop={8}
+          >
+            <Ionicons name={showConfirmPassword ? 'eye-off' : 'eye'} size={22} color="white" />
+          </TouchableOpacity>
         </View>
         <Pressable style={styles.signUpButton} onPress={handleSignUp}>
           <Text style={styles.buttonText}>Sign Up</Text>

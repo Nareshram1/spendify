@@ -71,7 +71,13 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
     activeIndex !== null && points[activeIndex] ? points[activeIndex] : peak;
 
   const unitLabel =
-    period === 'year' ? 'mo' : period === 'month' ? 'wk' : 'day';
+    period === 'year'
+      ? 'mo'
+      : period === 'month'
+      ? 'wk'
+      : period === 'day'
+      ? 'txn'
+      : 'day';
 
   return (
     <View style={styles.container}>
@@ -92,7 +98,9 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
             {formatFull(avg)}
           </Text>
           <Text style={styles.metricSub}>
-            {activeDays}/{points.length} active
+            {period === 'day'
+              ? `${points.length} ${points.length === 1 ? 'entry' : 'entries'}`
+              : `${activeDays}/${points.length} active`}
           </Text>
         </View>
         <View style={styles.metricCard}>
@@ -101,7 +109,7 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
             {formatFull(total)}
           </Text>
           <Text style={styles.metricSub}>
-            {period === 'day' ? 'Last 7 days' : `This ${period}`}
+            {period === 'day' ? 'Selected day' : `This ${period}`}
           </Text>
         </View>
       </View>

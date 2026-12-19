@@ -2,7 +2,7 @@
   "expo": {
     "name": "spendify",
     "slug": "spendify",
-    "version": "3.2.5",
+    "version": "3.5.0",
     "orientation": "portrait",
     "icon": "./assets/images/playstore.png",
     "scheme": "spendify",

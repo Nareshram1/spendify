@@ -1,9 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, Text, ScrollView, RefreshControl, TouchableOpacity, Modal, ActivityIndicator, Alert } from 'react-native';
 import { fetchUserExpenses } from '@/utils/database';
+import { supabase } from '@/utils/supabaseClient';
 import TopBar from '../components/TopBar';
 import DatePickerModal from '../components/DatePickerModal';
 import ChartDisplay from '../components/ChartDisplay';
+import { CategoryDetail } from '../components/CategoryBreakdownChart';
 import DateNavigation from '../components/DateNavigation';
 import CustomDate from '../components/CustomDates';
 import { Ionicons } from '@expo/vector-icons';
@@ -74,13 +76,7 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
     isRefresh ? setRefreshing(true) : setLoading(true);
 
     try {
-      let { start, end } = getDateRangeForAPI();
-      if (period === 'day') {
-        const endObj = new Date(end);
-        const startObj = new Date(endObj);
-        startObj.setDate(endObj.getDate() - 6);
-        start = startObj.toISOString().split('T')[0];
-      }
+      const { start, end } = getDateRangeForAPI();
       const data = await fetchUserExpenses(userID, start, end);
 
       if (data) {
@@ -90,7 +86,7 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
         setIsPieData(formattedData.pieData.length > 0 || hasDynamics);
       } else {
         console.warn('No data returned from the query.');
-        setData({ pieData: [], totalSum: 0, dynamicsData: [] });
+        setData({ pieData: [], totalSum: 0, dynamicsData: [], categoryDetails: {} });
         setIsPieData(false);
       }
     } catch (error) {
@@ -100,23 +96,83 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
     }
   };
 
-  // AI Insights API call
+  // AI Insights API call with auth header + local fallback
+  const buildLocalInsights = async (dateRange: { start: string; end: string }): Promise<AIInsight> => {
+    const rows = (await fetchUserExpenses(userID, dateRange.start, dateRange.end)) || [];
+    const totalSpent = rows.reduce((s: number, r: any) => s + (parseFloat(r.amount) || 0), 0);
+    const numberOfTransactions = rows.length;
+    const averageTransactionValue = numberOfTransactions > 0 ? totalSpent / numberOfTransactions : 0;
+
+    const catMap: Record<string, number> = {};
+    const methodMap: Record<string, number> = {};
+    const dayMap: Record<string, number> = {};
+    let highest: AIInsight['insights']['highestSingleExpense'] = null;
+
+    rows.forEach((r: any) => {
+      const amt = parseFloat(r.amount) || 0;
+      const cat = r.category?.name || 'Uncategorized';
+      const method = (r.expense_method && String(r.expense_method).trim()) || 'Unspecified';
+      const day = String(r.expense_date || '').split('T')[0];
+
+      catMap[cat] = (catMap[cat] || 0) + amt;
+      methodMap[method] = (methodMap[method] || 0) + 1;
+      if (day) dayMap[day] = (dayMap[day] || 0) + amt;
+
+      if (!highest || amt > highest.amount) {
+        highest = { category: cat, amount: amt, date: r.expense_date, method };
+      }
+    });
+
+    const topCategories = Object.entries(catMap)
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 5)
+      .map(([name, total]) => ({ name, total }));
+
+    const mostFrequentExpenseMethod =
+      Object.entries(methodMap).sort(([, a], [, b]) => b - a)[0]?.[0] || 'N/A';
+
+    const startMs = new Date(dateRange.start).getTime();
+    const endMs = new Date(dateRange.end).getTime();
+    const daysInRange = Math.max(1, Math.round((endMs - startMs) / 86400000) + 1);
+
+    return {
+      userId: userID,
+      dateRange,
+      insights: {
+        totalSpent,
+        numberOfTransactions,
+        averageTransactionValue,
+        topCategories,
+        mostFrequentExpenseMethod,
+        highestSingleExpense: highest,
+        daysInRange,
+        uniqueDaysWithSpending: Object.keys(dayMap).length,
+        daysWithExpenses: Object.entries(dayMap),
+      },
+    };
+  };
+
   const fetchAIInsights = async () => {
     setAiLoading(true);
+    const dateRange = getDateRangeForAPI();
     try {
-      const dateRange = getDateRangeForAPI();
-      const requestBody = {
-        userId: userID,
-        startDate: dateRange.start,
-        endDate: dateRange.end
+      const { data: sessionData } = await supabase.auth.getSession();
+      const accessToken = sessionData?.session?.access_token;
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
       };
+      if (accessToken) {
+        headers.Authorization = `Bearer ${accessToken}`;
+      }
 
       const response = await fetch('https://spendify-hub.vercel.app/api/expenseInsights', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestBody),
+        headers,
+        body: JSON.stringify({
+          userId: userID,
+          startDate: dateRange.start,
+          endDate: dateRange.end,
+        }),
       });
 
       if (!response.ok) {
@@ -127,8 +183,15 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
       setAiInsights(insightsData);
       setAiModalVisible(true);
     } catch (error) {
-      console.error('Error fetching AI insights:', error);
-      Alert.alert('Error', 'Failed to fetch AI insights. Please try again.');
+      console.warn('Remote AI insights unavailable, computing locally:', error);
+      try {
+        const localInsights = await buildLocalInsights(dateRange);
+        setAiInsights(localInsights);
+        setAiModalVisible(true);
+      } catch (localErr) {
+        console.error('Error computing local insights:', localErr);
+        Alert.alert('Error', 'Failed to load insights. Please try again.');
+      }
     } finally {
       setAiLoading(false);
     }
@@ -309,7 +372,7 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
           key = expenseDate.toISOString().split('T')[0];
       }
 
-      const category = expense.category.name;
+      const category = expense.category?.name || 'Uncategorized';
 
       if (!groupedData[key]) {
         groupedData[key] = {};
@@ -337,16 +400,36 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
     const dynamicsData: { label: string; fullLabel: string; amount: number; isSelected?: boolean }[] = [];
 
     if (period === 'day') {
-      for (let offset = 6; offset >= 0; offset--) {
-        const d = new Date(selectedDateObj);
-        d.setDate(selectedDateObj.getDate() - offset);
-        const iso = d.toISOString().split('T')[0];
-        const dayShort = DAY_NAMES[d.getDay()];
+      const dayExpenses = expenses
+        .filter((e) => String(e.expense_date || '').split('T')[0] === selectedIso)
+        .map((e) => ({
+          amount: parseFloat(e.amount) || 0,
+          category: e.category?.name || 'Uncategorized',
+          method: (e.expense_method && String(e.expense_method).trim()) || '',
+          description: (e.description && String(e.description).trim()) || '',
+        }))
+        .sort((a, b) => b.amount - a.amount);
+
+      const MAX_BARS = 7;
+      const top = dayExpenses.slice(0, MAX_BARS - (dayExpenses.length > MAX_BARS ? 1 : 0));
+      top.forEach((item, idx) => {
+        const shortCat = item.category.length > 6 ? `${item.category.slice(0, 5)}…` : item.category;
+        const details = [item.description, item.method].filter(Boolean).join(' · ');
         dynamicsData.push({
-          label: `${d.getDate()}/${d.getMonth() + 1}`,
-          fullLabel: `${dayShort}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`,
-          amount: dailyTotals[iso] || 0,
-          isSelected: iso === selectedIso,
+          label: shortCat,
+          fullLabel: details ? `${item.category} (${details})` : `${item.category} #${idx + 1}`,
+          amount: item.amount,
+          isSelected: idx === 0,
+        });
+      });
+
+      if (dayExpenses.length > MAX_BARS) {
+        const rest = dayExpenses.slice(MAX_BARS - 1);
+        const restSum = rest.reduce((s, r) => s + r.amount, 0);
+        dynamicsData.push({
+          label: 'Other',
+          fullLabel: `${rest.length} smaller expenses`,
+          amount: restSum,
         });
       }
     } else if (period === 'week') {
@@ -458,10 +541,78 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
       totalSumForPie = Object.values(selectedData).reduce((a, b) => a + b, 0);
     }
 
+    // Build per-category granularity details for expandable rows
+    const periodExpenses = expenses.filter((e) => {
+      const iso = String(e.expense_date || '').split('T')[0];
+      if (period === 'day') return iso === selectedIso;
+      if (period === 'week') {
+        const weekStart = new Date(selectedIso);
+        weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+        const weekEnd = new Date(weekStart);
+        weekEnd.setDate(weekStart.getDate() + 6);
+        const d = new Date(iso);
+        return d >= weekStart && d <= weekEnd;
+      }
+      if (period === 'month') {
+        return iso.startsWith(`${selectedDate.split('/')[0]}-${selectedDate.split('/')[1]}`);
+      }
+      if (period === 'year') {
+        return iso.startsWith(`${selectedDate.split('/')[0]}-`);
+      }
+      return true;
+    });
+
+    const categoryDetails: Record<string, CategoryDetail> = {};
+    const detailBuckets: Record<
+      string,
+      {
+        count: number;
+        total: number;
+        methods: Record<string, { amount: number; count: number }>;
+        items: { label: string; amount: number; method: string; date: string }[];
+      }
+    > = {};
+
+    periodExpenses.forEach((e) => {
+      const cat = e.category?.name || 'Uncategorized';
+      const amt = parseFloat(e.amount) || 0;
+      const method = (e.expense_method && String(e.expense_method).trim()) || 'Unspecified';
+      const desc = (e.description && String(e.description).trim()) || '';
+      const iso = String(e.expense_date || '').split('T')[0];
+
+      if (!detailBuckets[cat]) {
+        detailBuckets[cat] = { count: 0, total: 0, methods: {}, items: [] };
+      }
+      const b = detailBuckets[cat];
+      b.count += 1;
+      b.total += amt;
+      if (!b.methods[method]) b.methods[method] = { amount: 0, count: 0 };
+      b.methods[method].amount += amt;
+      b.methods[method].count += 1;
+      b.items.push({
+        label: desc || `${method} · ${iso}`,
+        amount: amt,
+        method,
+        date: iso,
+      });
+    });
+
+    Object.entries(detailBuckets).forEach(([cat, b]) => {
+      categoryDetails[cat] = {
+        count: b.count,
+        avg: b.count > 0 ? b.total / b.count : 0,
+        methods: Object.entries(b.methods)
+          .map(([method, val]) => ({ method, amount: val.amount, count: val.count }))
+          .sort((a, c) => c.amount - a.amount),
+        topItems: b.items.sort((a, c) => c.amount - a.amount).slice(0, 3),
+      };
+    });
+
     return {
       pieData,
       totalSum: totalSumForPie,
       dynamicsData,
+      categoryDetails,
     };
   };
 
@@ -567,21 +718,6 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
           </ScrollView>
       }
 
-      {/* Floating AI Button */}
-      <TouchableOpacity
-        style={styles.floatingButton}
-        onPress={fetchAIInsights}
-        disabled={aiLoading}
-      >
-        {aiLoading ? (
-          <ActivityIndicator size="small" color="#FFFFFF" />
-        ) : (
-          <Text style={styles.aiButtonText}>
-           <Ionicons name="sparkles" size={26} color="white" />
-          </Text>
-        )}
-      </TouchableOpacity>
-
       {/* AI Insights Modal */}
       <Modal
         animationType="slide"
@@ -600,11 +736,100 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
                 <Text style={styles.closeButtonText}>✕</Text>
               </TouchableOpacity>
             </View>
-            <ScrollView style={styles.modalContent}>
-              {aiInsights ? (
-                <Text style={styles.insightsText}>
-                  {formatInsightsText(aiInsights)}
-                </Text>
+            <ScrollView style={styles.modalContent} showsVerticalScrollIndicator={false}>
+              {aiInsights?.insights ? (
+                <View style={styles.insightCardsWrap}>
+                  <Text style={styles.insightRangeLabel}>
+                    {new Date(aiInsights.dateRange.start).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })} –{' '}
+                    {new Date(aiInsights.dateRange.end).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}
+                  </Text>
+
+                  {aiInsights.insights.numberOfTransactions === 0 ? (
+                    <View style={styles.insightCard}>
+                      <Text style={styles.insightCardTitle}>No Expenses Recorded</Text>
+                      <Text style={styles.insightCardSub}>
+                        Zero transactions in this {selectOptions}. Try switching the date or period.
+                      </Text>
+                    </View>
+                  ) : (
+                    <>
+                      {/* KPI Strip */}
+                      <View style={styles.insightKpiRow}>
+                        <View style={styles.insightKpiCard}>
+                          <Text style={styles.insightKpiLabel}>TOTAL SPENT</Text>
+                          <Text style={styles.insightKpiValue}>
+                            ₹{Math.round(aiInsights.insights.totalSpent).toLocaleString('en-IN')}
+                          </Text>
+                        </View>
+                        <View style={styles.insightKpiCard}>
+                          <Text style={styles.insightKpiLabel}>AVG / TXN</Text>
+                          <Text style={styles.insightKpiValue}>
+                            ₹{Math.round(aiInsights.insights.averageTransactionValue).toLocaleString('en-IN')}
+                          </Text>
+                        </View>
+                        <View style={styles.insightKpiCard}>
+                          <Text style={styles.insightKpiLabel}>TXNS</Text>
+                          <Text style={styles.insightKpiValue}>
+                            {aiInsights.insights.numberOfTransactions}
+                          </Text>
+                        </View>
+                      </View>
+
+                      {/* Top Categories */}
+                      {aiInsights.insights.topCategories?.length > 0 && (
+                        <View style={styles.insightCard}>
+                          <Text style={styles.insightCardTitle}>Top Categories</Text>
+                          {aiInsights.insights.topCategories.map((cat, idx) => {
+                            const pct =
+                              aiInsights.insights.totalSpent > 0
+                                ? (cat.total / aiInsights.insights.totalSpent) * 100
+                                : 0;
+                            return (
+                              <View key={`${cat.name}-${idx}`} style={styles.insightCatRow}>
+                                <View style={styles.insightCatTop}>
+                                  <Text style={styles.insightCatName}>
+                                    {idx + 1}. {cat.name}
+                                  </Text>
+                                  <Text style={styles.insightCatAmt}>
+                                    ₹{Math.round(cat.total).toLocaleString('en-IN')} ({pct.toFixed(0)}%)
+                                  </Text>
+                                </View>
+                                <View style={styles.insightBarTrack}>
+                                  <View style={[styles.insightBarFill, { width: `${Math.max(pct, 3)}%` }]} />
+                                </View>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      )}
+
+                      {/* Highlights */}
+                      <View style={styles.insightCard}>
+                        <Text style={styles.insightCardTitle}>Highlights</Text>
+                        <View style={styles.insightMetaRow}>
+                          <Text style={styles.insightMetaLabel}>Top Payment Method</Text>
+                          <Text style={styles.insightMetaVal}>
+                            {aiInsights.insights.mostFrequentExpenseMethod || 'N/A'}
+                          </Text>
+                        </View>
+                        <View style={styles.insightMetaRow}>
+                          <Text style={styles.insightMetaLabel}>Active Spend Days</Text>
+                          <Text style={styles.insightMetaVal}>
+                            {aiInsights.insights.uniqueDaysWithSpending} / {aiInsights.insights.daysInRange} days
+                          </Text>
+                        </View>
+                        {aiInsights.insights.highestSingleExpense && (
+                          <View style={styles.insightMetaRow}>
+                            <Text style={styles.insightMetaLabel}>Highest Single Spend</Text>
+                            <Text style={styles.insightMetaVal}>
+                              ₹{Math.round(aiInsights.insights.highestSingleExpense.amount).toLocaleString('en-IN')} ({aiInsights.insights.highestSingleExpense.category})
+                            </Text>
+                          </View>
+                        )}
+                      </View>
+                    </>
+                  )}
+                </View>
               ) : (
                 <Text style={styles.noDataText}>No insights available</Text>
               )}
@@ -716,5 +941,103 @@ const styles = StyleSheet.create({
     fontSize: 16,
     textAlign: 'center',
     marginTop: 20,
+  },
+  insightCardsWrap: {
+    gap: 12,
+    paddingBottom: 16,
+  },
+  insightRangeLabel: {
+    color: '#A7A2C2',
+    fontSize: 12,
+    fontFamily: 'InterSemiBold',
+    textAlign: 'center',
+  },
+  insightKpiRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  insightKpiCard: {
+    flex: 1,
+    backgroundColor: '#27223B',
+    borderRadius: 12,
+    padding: 10,
+    alignItems: 'center',
+  },
+  insightKpiLabel: {
+    color: '#9E99B8',
+    fontSize: 10,
+    fontFamily: 'InterSemiBold',
+    letterSpacing: 0.6,
+  },
+  insightKpiValue: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontFamily: 'InterBold',
+    marginTop: 4,
+  },
+  insightCard: {
+    backgroundColor: '#27223B',
+    borderRadius: 14,
+    padding: 14,
+    gap: 10,
+  },
+  insightCardTitle: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontFamily: 'InterBold',
+  },
+  insightCardSub: {
+    color: '#A7A2C2',
+    fontSize: 13,
+    lineHeight: 19,
+  },
+  insightCatRow: {
+    gap: 5,
+  },
+  insightCatTop: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+  },
+  insightCatName: {
+    color: '#EAE6FF',
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
+  },
+  insightCatAmt: {
+    color: '#0ac7b8',
+    fontSize: 12,
+    fontFamily: 'InterSemiBold',
+  },
+  insightBarTrack: {
+    height: 5,
+    borderRadius: 3,
+    backgroundColor: '#362F50',
+    overflow: 'hidden',
+  },
+  insightBarFill: {
+    height: '100%',
+    borderRadius: 3,
+    backgroundColor: '#0ac7b8',
+  },
+  insightMetaRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 4,
+    borderBottomWidth: 1,
+    borderBottomColor: '#342D4D',
+  },
+  insightMetaLabel: {
+    color: '#A7A2C2',
+    fontSize: 13,
+  },
+  insightMetaVal: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
+    flexShrink: 1,
+    textAlign: 'right',
+    marginLeft: 10,
   },
 });

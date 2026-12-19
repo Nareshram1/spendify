@@ -6,15 +6,22 @@ import { MaterialIcons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
 import PagerView from 'react-native-pager-view';
 import LendingsAndBorrowingsPage from './lent';
-import { getValueFor, save } from '@/utils/secureStore';
+import { getValueFor } from '@/utils/secureStore';
 import { router } from 'expo-router';
 import AnalyticsPage from './analyticsPage';
 import { Audio } from 'expo-av';
 import User from './home';
+import RemoteAnnouncementModal from '../components/RemoteAnnouncementModal';
 import { FlatList, GestureHandlerRootView } from 'react-native-gesture-handler';
 
 // Import the new utility functions
-import { fetchAndSaveCategories, loadStoredCategories, syncLocalExpenses } from '@/utils/database';
+import {
+  addExpense,
+  fetchAndSaveCategories,
+  getOfflineExpenseQueue,
+  loadStoredCategories,
+  syncLocalExpenses,
+} from '@/utils/database';
 import { processRecurringExpenses } from '@/utils/recurringExpenseProcessor';
 
 const MainPage = () => {
@@ -188,6 +195,7 @@ const MainPage = () => {
           <AnalyticsPage userID={userID} refreshTrigger={analyticsRefreshTrigger} />
         </PagerView>
       )}
+      <RemoteAnnouncementModal />
     </View>
   );
 };
@@ -197,11 +205,8 @@ const OfflineUIShow = (categories: any) => {
 
   const loadOfflineExpenses = async () => {
     try {
-      const localData = await getValueFor('expense');
-      if (localData) {
-        const parsedData = JSON.parse(localData);
-        setExpenses(parsedData);
-      }
+      const queue = await getOfflineExpenseQueue();
+      setExpenses(queue as any);
     } catch (error) {
       console.error('Error loading offline expenses:', error);
     }
@@ -305,11 +310,7 @@ const OfflineUI = ({ categories, userID }) => {
         expense_method: "upi",
         user_id: userID
       };
-      console.log('ed', expenseData);
-      const localData = await getValueFor('expense');
-      const updatedData = localData ? JSON.parse(localData) : [];
-      updatedData.push(expenseData);
-      await save('expense', JSON.stringify(updatedData));
+      await addExpense(expenseData);
       Alert.alert('Saved offline');
       setAmount('');
       setCategory('');

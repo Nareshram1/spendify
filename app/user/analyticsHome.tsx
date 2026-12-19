@@ -9,6 +9,7 @@ import {
   TouchableOpacity,
   Dimensions,
   GestureResponderEvent,
+  Alert,
 } from 'react-native';
 import DatePicker from 'react-native-modern-datepicker';
 import { getValueFor } from '@/utils/secureStore';
@@ -189,6 +190,8 @@ const AnalyticsHome: React.FC<AnalyticsProp> = ({ refresh }) => {
     if (success) {
       setBudget(newBudget); 
       setIsBudgetPickerModalVisible(false); 
+    } else {
+      Alert.alert('Save Failed', 'Could not save budget. Please try again.');
     }
   };
 

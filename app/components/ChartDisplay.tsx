@@ -1,7 +1,7 @@
 // ChartDisplay.tsx
 import React from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
-import CategoryBreakdownChart from './CategoryBreakdownChart';
+import CategoryBreakdownChart, { CategoryDetail } from './CategoryBreakdownChart';
 import SpendingDynamicsChart, { DynamicsPoint } from './SpendingDynamicsChart';
 
 interface ChartDisplayProps {
@@ -10,6 +10,7 @@ interface ChartDisplayProps {
   data: {
     pieData?: { name: string; amount: number; color: string; legendFontColor: string; legendFontSize: number; }[];
     dynamicsData?: DynamicsPoint[];
+    categoryDetails?: Record<string, CategoryDetail>;
     totalSum: number;
   };
   selectOptions: string;
@@ -65,6 +66,7 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
                     <CategoryBreakdownChart
                       categories={data.pieData}
                       totalSum={data.totalSum}
+                      categoryDetails={data.categoryDetails}
                     />
                   ) : (
                     <View style={styles.noDataContainer}>

@@ -8,5 +8,10 @@ const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://test.supaba
 const supabaseAnonKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || 'test-anon-key';
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
-  localStorage: AsyncStorage,
+  auth: {
+    storage: AsyncStorage,
+    autoRefreshToken: true,
+    persistSession: true,
+    detectSessionInUrl: false,
+  },
 });
