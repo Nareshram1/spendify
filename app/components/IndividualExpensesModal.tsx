@@ -1,4 +1,5 @@
-import React, { useState, useEffect } from 'react';
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -6,21 +7,20 @@ import {
   TouchableOpacity,
   FlatList,
   StyleSheet,
-  Dimensions,
   Alert,
+  Pressable,
 } from 'react-native';
-import { ExpenseService, type Expense } from '@/utils/database'; // Adjust path
-import ExpenseActionModal from './ExpenseActionModal'; // Re-use your existing action modal
-import { Ionicons } from '@expo/vector-icons'; // Changed import for Expo
-
-const { width } = Dimensions.get('window');
+import { ExpenseService, type Expense } from '@/utils/database';
+import ExpenseActionModal from './ExpenseActionModal';
+import { Ionicons } from '@expo/vector-icons';
+import { useAppTheme } from '@/hooks/useAppTheme';
 
 interface IndividualExpensesModalProps {
   visible: boolean;
   category: string;
   individualExpenses: Expense[];
   onClose: () => void;
-  onRefresh: () => void; // Callback to refresh data in AnalyticsHome
+  onRefresh: () => void;
   userID: string;
 }
 
@@ -32,15 +32,23 @@ const IndividualExpensesModal: React.FC<IndividualExpensesModalProps> = ({
   onRefresh,
   userID,
 }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
+  const { palette } = useAppTheme();
   const [selectedExpense, setSelectedExpense] = useState<Expense | null>(null);
   const [isActionModalVisible, setIsActionModalVisible] = useState(false);
   const [currentIndividualExpenses, setCurrentIndividualExpenses] =
     useState<Expense[]>(individualExpenses);
 
-  // Update currentIndividualExpenses when prop changes from parent
   useEffect(() => {
     setCurrentIndividualExpenses(individualExpenses);
   }, [individualExpenses]);
+
+  const totalAmount = useMemo(
+    () => currentIndividualExpenses.reduce((sum, exp) => sum + (Number(exp.amount) || 0), 0),
+    [currentIndividualExpenses]
+  );
 
   const handleEdit = (expense: Expense) => {
     setSelectedExpense(expense);
@@ -48,37 +56,32 @@ const IndividualExpensesModal: React.FC<IndividualExpensesModalProps> = ({
   };
 
   const handleDelete = async () => {
-    if (selectedExpense) {
-      Alert.alert(
-        'Delete Expense',
-        `Are you sure you want to delete the expense of ₹${selectedExpense.amount.toFixed(2)}?`,
-        [
-          {
-            text: 'Cancel',
-            style: 'cancel',
+    if (!selectedExpense) return;
+    Alert.alert(
+      'Delete Expense',
+      `Delete ₹${selectedExpense.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            const success = await ExpenseService.deleteExpense(selectedExpense.id);
+            if (success) {
+              setCurrentIndividualExpenses((prev) =>
+                prev.filter((exp) => exp.id !== selectedExpense.id)
+              );
+              setIsActionModalVisible(false);
+              setSelectedExpense(null);
+              onRefresh();
+            } else {
+              Alert.alert('Error', 'Failed to delete expense. Please try again.');
+            }
           },
-          {
-            text: 'Delete',
-            onPress: async () => {
-              const success = await ExpenseService.deleteExpense(selectedExpense.id);
-              if (success) {
-                setCurrentIndividualExpenses(prevExpenses =>
-                  prevExpenses.filter(exp => exp.id !== selectedExpense.id)
-                );
-                setIsActionModalVisible(false);
-                setSelectedExpense(null);
-                onRefresh(); // Refresh parent component's data (AnalyticsHome)
-                Alert.alert('Success', 'Expense deleted successfully!');
-              } else {
-                Alert.alert('Error', 'Failed to delete expense. Please try again.');
-              }
-            },
-            style: 'destructive',
-          },
-        ],
-        { cancelable: true }
-      );
-    }
+        },
+      ],
+      { cancelable: true }
+    );
   };
 
   const handleUpdate = async (updatedExpense: Expense) => {
@@ -86,18 +89,19 @@ const IndividualExpensesModal: React.FC<IndividualExpensesModalProps> = ({
       amount: updatedExpense.amount,
       category_id: updatedExpense.category_id,
       expense_method: updatedExpense.expense_method,
-      expense_date: updatedExpense.expense_date, 
+      expense_date:
+        typeof updatedExpense.expense_date === 'string'
+          ? updatedExpense.expense_date
+          : new Date(updatedExpense.expense_date).toISOString(),
+      description: updatedExpense.description,
     });
-    console.log("timestamp check",updatedExpense.expense_date)
     if (success) {
-      // Update the local state with the modified expense
-      setCurrentIndividualExpenses(prevExpenses =>
-        prevExpenses.map(exp => (exp.id === updatedExpense.id ? updatedExpense : exp))
+      setCurrentIndividualExpenses((prev) =>
+        prev.map((exp) => (exp.id === updatedExpense.id ? updatedExpense : exp))
       );
       setIsActionModalVisible(false);
       setSelectedExpense(null);
-      onRefresh(); // Refresh parent component's data (AnalyticsHome)
-      Alert.alert('Success', 'Expense updated successfully!');
+      onRefresh();
     } else {
       Alert.alert('Error', 'Failed to update expense. Please try again.');
     }
@@ -109,171 +113,218 @@ const IndividualExpensesModal: React.FC<IndividualExpensesModalProps> = ({
   };
 
   return (
+    <>
     <Modal
       visible={visible}
       transparent
-      animationType="fade"
+      animationType="slide"
       onRequestClose={onClose}
     >
-      <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={onClose}>
-        <View style={styles.modalContent} onStartShouldSetResponder={() => true}>
-          <View style={styles.modalHeader}>
-            <Text style={styles.modalTitle}>Expenses for {category}</Text>
-            <TouchableOpacity onPress={onClose} style={styles.closeIcon}>
-              {/* Used Ionicons directly */}
-              <Ionicons name="close-circle-outline" size={26} color="#FFFFFF" />
+      <View style={[styles.overlay, { backgroundColor: palette.surfaceOverlay }]}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+        <View style={[styles.sheet, { backgroundColor: palette.bg }]}>
+          <View style={[styles.handle, { backgroundColor: palette.textMuted }]} />
+
+          <View style={styles.header}>
+            <View style={styles.headerLeft}>
+              <Text style={[styles.title, { color: palette.textPrimary }]} numberOfLines={1}>
+                {category}
+              </Text>
+              <Text style={[styles.subtitle, { color: palette.textSecondary }]}>
+                {currentIndividualExpenses.length}{' '}
+                {currentIndividualExpenses.length === 1 ? 'entry' : 'entries'} · ₹
+                {totalAmount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </Text>
+            </View>
+            <TouchableOpacity
+              onPress={onClose}
+              style={[styles.closeBtn, { backgroundColor: palette.surfaceElevated }]}
+              hitSlop={8}
+            >
+              <Ionicons name="close" size={18} color={palette.textSecondary} />
             </TouchableOpacity>
           </View>
 
           {currentIndividualExpenses.length === 0 ? (
-            <View style={styles.emptyStateContainer}>
-              {/* Used Ionicons directly */}
-              <Ionicons name="information-circle-outline" size={50} color="#E0E0E0" />
-              <Text style={styles.noExpensesText}>No individual expenses found for this category.</Text>
-              <Text style={styles.noExpensesSubText}>Start adding expenses to see them here!</Text>
+            <View style={styles.emptyState}>
+              <Text style={[styles.emptyTitle, { color: palette.textPrimary }]}>
+                No expenses left
+              </Text>
+              <Text style={[styles.emptySub, { color: palette.textSecondary }]}>
+                Everything in this category has been removed.
+              </Text>
             </View>
           ) : (
             <FlatList
               data={currentIndividualExpenses}
-              keyExtractor={(item) => item.id}
-              renderItem={({ item }) => (
-                <TouchableOpacity style={styles.listItem} onPress={() => handleEdit(item)}>
-                  <View style={styles.itemDetails}>
-                    <Text style={styles.itemAmount}>₹{item.amount.toFixed(2)}</Text>
-                    <Text style={styles.itemMethod}>{item.expense_method.toUpperCase()}</Text>
-                    {item.description ? (
-                      <Text style={styles.itemDescription} numberOfLines={1}>{item.description}</Text>
-                    ) : null}
-                  </View>
-                  <View style={styles.itemDateContainer}>
-                    <Text style={styles.itemDate}>
-                      {new Date(item.expense_date).toLocaleDateString('en-GB', {
-                        day: '2-digit',
-                        month: 'short',
-                        year: 'numeric',
-                      })}
-                    </Text>
-                    {/* Used Ionicons directly */}
-                    <Ionicons name="chevron-forward-outline" size={24} color="#999" />
-                  </View>
-                </TouchableOpacity>
-              )}
-              contentContainerStyle={styles.flatListContent}
+              keyExtractor={(item) => String(item.id)}
+              showsVerticalScrollIndicator={false}
+              contentContainerStyle={styles.listContent}
+              renderItem={({ item, index }) => {
+                const isFirst = index === 0;
+                const isLast = index === currentIndividualExpenses.length - 1;
+                return (
+                  <TouchableOpacity
+                    activeOpacity={0.7}
+                    onPress={() => handleEdit(item)}
+                    style={[
+                      styles.row,
+                      { backgroundColor: palette.surface },
+                      isFirst && styles.rowFirst,
+                      isLast && styles.rowLast,
+                      !isLast && {
+                        borderBottomWidth: StyleSheet.hairlineWidth,
+                        borderBottomColor: palette.separator,
+                      },
+                    ]}
+                  >
+                    <View style={styles.rowLeft}>
+                      <Text
+                        style={[styles.rowTitle, { color: palette.textPrimary }]}
+                        numberOfLines={1}
+                      >
+                        {item.description?.trim() ? item.description.trim() : category}
+                      </Text>
+                      <Text style={[styles.rowMeta, { color: palette.textSecondary }]}>
+                        {(item.expense_method || 'UPI').toUpperCase()} ·{' '}
+                        {new Date(item.expense_date).toLocaleDateString('en-GB', {
+                          day: 'numeric',
+                          month: 'short',
+                        })}
+                      </Text>
+                    </View>
+                    <View style={styles.rowRight}>
+                      <Text style={[styles.rowAmount, { color: palette.textPrimary }]}>
+                        ₹{Number(item.amount).toLocaleString('en-IN', {
+                          minimumFractionDigits: 2,
+                          maximumFractionDigits: 2,
+                        })}
+                      </Text>
+                      <Ionicons name="chevron-forward" size={16} color={palette.textMuted} />
+                    </View>
+                  </TouchableOpacity>
+                );
+              }}
             />
           )}
         </View>
-      </TouchableOpacity>
+      </View>
 
-      <ExpenseActionModal
+    </Modal>
+    <ExpenseActionModal
         visible={isActionModalVisible}
         expense={selectedExpense}
         onClose={handleCloseActionModal}
         onDelete={handleDelete}
         onUpdate={handleUpdate}
         userID={userID}
-      />
-    </Modal>
+    />
+    </>
   );
 };
 
-const styles = StyleSheet.create({
-  modalOverlay: {
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
+  overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.7)',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  modalContent: {
-    width: width * 0.9,
-    backgroundColor: '#2C2C2E',
-    borderRadius: 15,
-    padding: 20,
-    maxHeight: '80%',
-    elevation: 5,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 3.84,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  modalTitle: {
-    fontSize: 22,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-    flex: 1,
-    textAlign: 'left',
-  },
-  closeIcon: {
-    padding: 5,
-  },
-  emptyStateContainer: {
-    alignItems: 'center',
-    paddingVertical: 30,
-  },
-  noExpensesText: {
-    color: '#E0E0E0',
-    textAlign: 'center',
-    marginTop: 15,
-    fontSize: 16,
-  },
-  noExpensesSubText: {
-    color: '#B0B0B0',
-    textAlign: 'center',
-    marginTop: 5,
-    fontSize: 14,
-  },
-  flatListContent: {
-    paddingBottom: 10,
-  },
-  listItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 15,
-    paddingHorizontal: 15,
-    borderBottomWidth: 1,
-    borderBottomColor: '#444',
-    backgroundColor: '#3A3A3C',
-    borderRadius: 10,
-    marginBottom: 8,
-  },
-  itemDetails: {
-    flex: 2,
-    flexDirection: 'column',
-    alignItems: 'flex-start',
-  },
-  itemAmount: {
-    color: '#A9FDD8',
-    fontSize: 18,
-    fontWeight: 'bold',
-  },
-  itemMethod: {
-    color: '#B0B0B0',
-    fontSize: 13,
-    marginTop: 2,
-  },
-  itemDescription: {
-    color: 'rgba(255, 255, 255, 0.75)',
-    fontSize: 12,
-    marginTop: 3,
-    fontStyle: 'italic',
-  },
-  itemDateContainer: {
-    flex: 1.2,
-    flexDirection: 'row',
-    alignItems: 'center',
     justifyContent: 'flex-end',
   },
-  itemDate: {
-    color: '#E0E0E0',
-    fontSize: 14,
-    marginRight: 5,
+  sheet: {
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: 20,
+    paddingTop: 10,
+    paddingBottom: 28,
+    maxHeight: '78%',
   },
-});
+  handle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    alignSelf: 'center',
+    opacity: 0.4,
+    marginBottom: 14,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 18,
+  },
+  headerLeft: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  title: {
+    fontSize: 22,
+    fontFamily: 'InterBold',
+    letterSpacing: -0.4,
+  },
+  subtitle: {
+    fontSize: 13,
+    fontFamily: 'InterRegular',
+    marginTop: 2,
+  },
+  closeBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listContent: {
+    paddingBottom: 12,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+  },
+  rowFirst: {
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+  },
+  rowLast: {
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+  },
+  rowLeft: {
+    flex: 1,
+    paddingRight: 12,
+  },
+  rowTitle: {
+    fontSize: 15,
+    fontFamily: 'InterSemiBold',
+  },
+  rowMeta: {
+    fontSize: 12,
+    fontFamily: 'InterRegular',
+    marginTop: 2,
+  },
+  rowRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  rowAmount: {
+    fontSize: 15,
+    fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
+  },
+  emptyState: {
+    paddingVertical: 40,
+    alignItems: 'center',
+    gap: 4,
+  },
+  emptyTitle: {
+    fontSize: 16,
+    fontFamily: 'InterSemiBold',
+  },
+  emptySub: {
+    fontSize: 14,
+    fontFamily: 'InterRegular',
+  },
+}));
 
 export default IndividualExpensesModal;

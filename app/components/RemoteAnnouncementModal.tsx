@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useEffect, useState } from 'react';
 import {
   Modal,
@@ -23,6 +24,9 @@ import {
 } from '@/utils/appConfigRemote';
 
 const RemoteAnnouncementModal: React.FC = () => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
   const [updateConfig, setUpdateConfig] = useState<RemoteUpdateConfig | null>(null);
   const [isForcedUpdate, setIsForcedUpdate] = useState(false);
   const [showUpdateModal, setShowUpdateModal] = useState(false);
@@ -123,7 +127,7 @@ const RemoteAnnouncementModal: React.FC = () => {
               <Ionicons
                 name={isForcedUpdate ? 'cloud-download' : 'sparkles'}
                 size={28}
-                color={isForcedUpdate ? '#FF8A8A' : '#0ac7b8'}
+                color={isForcedUpdate ? '#FF8A8A' : '#FFFFFF'}
               />
             </View>
             <Text style={styles.badgeText}>
@@ -169,7 +173,7 @@ const RemoteAnnouncementModal: React.FC = () => {
         <View style={styles.overlay}>
           <View style={styles.card}>
             <View style={styles.iconCircle}>
-              <Ionicons name="megaphone-outline" size={26} color="#0ac7b8" />
+              <Ionicons name="megaphone-outline" size={26} color={stylePalette.textPrimary} />
             </View>
             <Text style={styles.badgeText}>
               {(announcement?.badge || 'NEWS').toUpperCase()}
@@ -204,7 +208,7 @@ const RemoteAnnouncementModal: React.FC = () => {
 
 export default RemoteAnnouncementModal;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   overlay: {
     flex: 1,
     backgroundColor: 'rgba(8, 6, 15, 0.8)',
@@ -214,12 +218,12 @@ const styles = StyleSheet.create({
   },
   card: {
     width: '100%',
-    backgroundColor: '#1E1930',
+    backgroundColor: palette.surface,
     borderRadius: 22,
     padding: 22,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: '#352D52',
+    borderColor: 'rgba(255,255,255,0.08)',
     gap: 10,
   },
   iconCircle: {
@@ -235,19 +239,19 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(255, 107, 107, 0.16)',
   },
   badgeText: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
     fontSize: 11,
     fontFamily: 'InterBold',
     letterSpacing: 1,
   },
   title: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 20,
     fontFamily: 'InterBold',
     textAlign: 'center',
   },
   message: {
-    color: '#C8C3DE',
+    color: palette.textSecondary,
     fontSize: 14,
     lineHeight: 21,
     textAlign: 'center',
@@ -261,26 +265,26 @@ const styles = StyleSheet.create({
   },
   primaryBtn: {
     flex: 1,
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
   },
   primaryBtnText: {
-    color: '#171223',
+    color: palette.onPrimary,
     fontSize: 14,
     fontFamily: 'InterBold',
   },
   secondaryBtn: {
     flex: 1,
-    backgroundColor: '#2B2442',
+    backgroundColor: palette.surface,
     borderRadius: 12,
     paddingVertical: 13,
     alignItems: 'center',
   },
   secondaryBtnText: {
-    color: '#EAE6FF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterSemiBold',
   },
-});
+}));

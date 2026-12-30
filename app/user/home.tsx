@@ -1,5 +1,6 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState, useEffect, useCallback } from 'react';
-import { StyleSheet, Text, View, TextInput, TouchableOpacity, Pressable, Modal, BackHandler, Alert, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform } from 'react-native';
+import { StyleSheet, Text, View, TextInput, TouchableOpacity, Pressable, Modal, BackHandler, Alert, ActivityIndicator, ScrollView, KeyboardAvoidingView, Platform, DeviceEventEmitter, Switch } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import DraggableFlatList, { ScaleDecorator } from 'react-native-draggable-flatlist';
 import {
@@ -24,6 +25,12 @@ import AppBar from './appBar';
 import AppTutorialModal from '../components/AppTutorialModal';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Haptics from 'expo-haptics';
+import { clearExpenseWidgets, refreshExpenseWidgets } from '@/utils/expenseWidgets';
+import { useActiveDate } from '@/hooks/useActiveDate';
+import { useAppTheme, ThemeMode } from '@/hooks/useAppTheme';
+import ExpenseSearchModal from '../components/ExpenseSearchModal';
+import { AnimatedPressable } from '../components/AnimatedPrimitives';
+import { isSoundEnabled, setSoundEnabled, subscribeSoundEnabled } from '@/utils/soundPreference';
 type Category = {
   id: number;
   name: string;
@@ -34,6 +41,11 @@ interface UserPageProp {
   toggleScroll: (value: boolean) => void;
 }
 const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
+  const { palette, mode: themeMode, setMode: setThemeMode } = useAppTheme();
+  const [searchVisible, setSearchVisible] = useState(false);
   const [sound, setSound] = useState();
   const [isBottomSheetOpen, setIsBottomSheetOpen] = useState(false);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -62,12 +74,32 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   // Validation states
   const [amountError, setAmountError] = useState('');
   const [categoryError, setCategoryError] = useState('');
-  const [date, setDate] = useState<string>(() => {
-    const istOffset = 5.5 * 60 * 60000;
-    return new Date(new Date().getTime() + istOffset).toISOString().split('T')[0];
+  const { selectedDate: date, setSelectedDate: setDate } = useActiveDate({
+    format: 'dash',
+    onDayChange: () => {
+      setRefreshAnalytics((prev) => !prev);
+    },
   });
   const [openModal, setOpenModal] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState('upi');
+  const [soundEnabled, setSoundEnabledState] = useState(true);
+
+  useEffect(() => {
+    isSoundEnabled().then(setSoundEnabledState);
+    return subscribeSoundEnabled(setSoundEnabledState);
+  }, []);
+  useEffect(() => {
+    const listener = DeviceEventEmitter.addListener('SpendifyWidgetExpensesImported', () => {
+      setRefreshAnalytics((previous) => !previous);
+      if (userID) getPendingOfflineExpenseCount(userID).then(setPendingSyncCount);
+    });
+    return () => listener.remove();
+  }, [userID]);
+  useEffect(() => {
+    if (!userID) return;
+    const timer = setTimeout(() => { refreshExpenseWidgets(userID); }, 600);
+    return () => clearTimeout(timer);
+  }, [userID, categories, refreshAnalytics]);
   useEffect(() => {
     const backAction = () => {
       if (isBottomSheetOpen) {
@@ -164,6 +196,8 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   };
   async function SuccessPlaySound() {
     try {
+      const enabled = await isSoundEnabled();
+      if (!enabled) return;
       // Same pattern: create + auto‐play
       const { sound } = await Audio.Sound.createAsync(
         require('../../assets/audio/success.mp3'),
@@ -183,6 +217,8 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   }
   async function ErrorPlaySound() {
     try {
+      const enabled = await isSoundEnabled();
+      if (!enabled) return;
       // 1) Create the Sound and start playing immediately
       const { sound } = await Audio.Sound.createAsync(
         require('../../assets/audio/error.mp3'),
@@ -259,7 +295,6 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           } else {
             setCategories(data);
           }
-          setRefreshAnalytics((prev) => !prev);
           const reopen = await AsyncStorage.getItem('spendify_reopen_tutorial_v1');
           if (reopen === 'true' && active) {
             await AsyncStorage.removeItem('spendify_reopen_tutorial_v1');
@@ -508,11 +543,11 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           disabled={isActive}
           activeOpacity={0.7}
         >
-          <Text style={styles.categoryText}>{item.name}</Text>
+          <Text style={[styles.categoryText, selectedCategory === item.id && { color: palette.accent }]}>{item.name}</Text>
         </TouchableOpacity>
       </ScaleDecorator>
     );
-  }, [selectedCategory, lastTap]);
+  }, [selectedCategory, lastTap, styles, palette]);
   const renderPaymentMethod = (method: string, icon: any) => (
     <TouchableOpacity
       style={[
@@ -527,8 +562,8 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
     >
       <Ionicons
         name={icon}
-        size={24}
-        color={paymentMethod === method ? '#fff' : '#888'}
+        size={19}
+        color={paymentMethod === method ? palette.onAccent : palette.textSecondary}
       />
       <Text style={[
         styles.paymentMethodText,
@@ -550,6 +585,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           onPress: async () => {
             await deleteValueFor('user_id');
             await deleteValueFor('user_email');
+            await clearExpenseWidgets();
             router.replace('/');
           }
         }
@@ -560,17 +596,38 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
     // Normalize date picker output (YYYY/MM/DD) to YYYY-MM-DD
     setDate(selectedDate.replace(/\//g, '-'));
   };
+  const expressionTotal = React.useMemo(() => {
+    if (!amount.includes('+')) return null;
+    const parts = amount.split('+').map((p) => p.trim()).filter(Boolean);
+    if (parts.length < 2) return null;
+    let sum = 0;
+    for (const p of parts) {
+      const n = parseFloat(p);
+      if (isNaN(n) || n < 0) return null;
+      sum += n;
+    }
+    return sum > 0 ? sum : null;
+  }, [amount]);
   const isFormValid = amount && selectedCategory && !amountError && !categoryError;
   return (
-    <GestureHandlerRootView style={styles.container}>
-      <AppBar setProfileModalVisible={setProfileModalVisible} />
+    <GestureHandlerRootView style={[styles.container, { backgroundColor: palette.bg }]}>
+      <AppBar
+        setProfileModalVisible={setProfileModalVisible}
+        onOpenSearch={() => setSearchVisible(true)}
+      />
+      <ExpenseSearchModal
+        visible={searchVisible}
+        userID={userID}
+        onClose={() => setSearchVisible(false)}
+        onChanged={() => setRefreshAnalytics((prev) => !prev)}
+      />
       {(isOffline || pendingSyncCount > 0) && (
         <View style={[styles.syncBanner, isOffline ? styles.syncBannerOffline : styles.syncBannerOnline]}>
           <View style={styles.syncBannerLeft}>
             <Ionicons
               name={isOffline ? 'cloud-offline-outline' : 'cloud-upload-outline'}
               size={16}
-              color={isOffline ? '#FEAE65' : '#0ac7b8'}
+              color={isOffline ? palette.warning : palette.textPrimary}
             />
             <Text style={styles.syncBannerText}>
               {isOffline
@@ -589,9 +646,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
           )}
         </View>
       )}
-      {!isBottomSheetOpen && (
-        <Analytics refresh={refreshAnalytics} />
-      )}
+      <Analytics refresh={refreshAnalytics} userID={userID} />
       <Modal
         visible={isBottomSheetOpen}
         transparent={true}
@@ -618,11 +673,11 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                   style={styles.dateButton}
                   onPress={() => setOpenModal(true)}
                 >
-                  <Feather name="calendar" size={18} color="white" />
+                  <Feather name="calendar" size={18} color={stylePalette.textPrimary} />
                   <Text style={styles.dateButtonText}>{date.replace(/\//g, '-')}</Text>
                 </Pressable>
                 <Pressable onPress={handleClose} style={styles.sheetCloseBtn} hitSlop={8}>
-                  <Ionicons name="close" size={22} color="#A7A2C2" />
+                  <Ionicons name="close" size={22} color={palette.textSecondary} />
                 </Pressable>
               </View>
             </View>
@@ -638,7 +693,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                   }}
                   activeOpacity={0.7}
                 >
-                  <MaterialIcons name={isAddingDescription ? 'close' : 'add'} size={15} color="#0ac7b8" />
+                  <MaterialIcons name={isAddingDescription ? 'close' : 'add'} size={15} color={stylePalette.textPrimary} />
                   <Text style={styles.newCategoryToggleText}>
                     {isAddingDescription ? 'Cancel' : 'Add Description'}
                   </Text>
@@ -653,7 +708,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 <TextInput
                   style={styles.amountInput}
                   placeholder="0.00"
-                  placeholderTextColor="#666"
+                  placeholderTextColor={palette.textMuted}
                   keyboardType="phone-pad"
                   value={amount}
                   onChangeText={(text) => {
@@ -662,20 +717,45 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                   }}
                   onBlur={() => validateAmount(amount)}
                 />
+                {expressionTotal !== null && (
+                  <View style={[styles.liveTotalPill, { backgroundColor: palette.accentSoft }]}>
+                    <Text style={[styles.liveTotalText, { color: palette.accent }]}>
+                      = ₹{expressionTotal.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+                    </Text>
+                  </View>
+                )}
               </View>
               {amountError ? (
                 <Text style={styles.errorText}>{amountError}</Text>
               ) : null}
 
+              <View style={styles.quickAmountsRow}>
+                {[50, 100, 200, 500].map((preset) => (
+                  <TouchableOpacity
+                    key={preset}
+                    style={styles.quickAmountChip}
+                    activeOpacity={0.7}
+                    onPress={() => {
+                      const next = amount.trim() ? `${amount}+${preset}` : `${preset}`;
+                      setAmount(next);
+                      validateAmount(next);
+                      Haptics.selectionAsync();
+                    }}
+                  >
+                    <Text style={styles.quickAmountText}>+₹{preset}</Text>
+                  </TouchableOpacity>
+                ))}
+              </View>
+
               {isAddingDescription && (
                 <>
                   <Text style={[styles.inputLabel, { marginTop: 10 }]}>Description (optional)</Text>
                   <View style={styles.descriptionInputContainer}>
-                    <Ionicons name="document-text-outline" size={18} color="#0ac7b8" style={{ marginRight: 8 }} />
+                    <Ionicons name="document-text-outline" size={18} color={stylePalette.textPrimary} style={{ marginRight: 8 }} />
                     <TextInput
                       style={styles.descriptionInput}
                       placeholder="What was this for?"
-                      placeholderTextColor="#666"
+                      placeholderTextColor={palette.textMuted}
                       value={expenseDescription}
                       onChangeText={setExpenseDescription}
                       maxLength={60}
@@ -708,7 +788,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                     onPress={() => setCategoryInfoModalVisible(true)}
                     activeOpacity={0.7}
                   >
-                    <Ionicons name="information-circle-outline" size={18} color="#0ac7b8" />
+                    <Ionicons name="information-circle-outline" size={18} color={stylePalette.textPrimary} />
                   </TouchableOpacity>
                 </View>
                 {/* Minimal Add Category Toggle */}
@@ -717,7 +797,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                   onPress={() => setIsCreatingCategory(!isCreatingCategory)}
                   activeOpacity={0.7}
                 >
-                  <MaterialIcons name={isCreatingCategory ? 'close' : 'add'} size={15} color="#0ac7b8" />
+                  <MaterialIcons name={isCreatingCategory ? 'close' : 'add'} size={15} color={stylePalette.textPrimary} />
                   <Text style={styles.newCategoryToggleText}>
                     {isCreatingCategory ? 'Cancel' : 'New Category'}
                   </Text>
@@ -729,7 +809,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                   <TextInput
                     style={styles.newCategoryInput}
                     placeholder="New category name"
-                    placeholderTextColor="#666"
+                    placeholderTextColor={palette.textMuted}
                     value={newCategory}
                     onChangeText={setNewCategory}
                     maxLength={20}
@@ -745,18 +825,19 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                     activeOpacity={0.7}
                   >
                     {isAddingCategory ? (
-                      <ActivityIndicator color="white" size="small" />
+                      <ActivityIndicator color={stylePalette.onAccent} size="small" />
                     ) : (
-                      <MaterialIcons name="check" size={20} color="white" />
+                      <MaterialIcons name="check" size={20} color={stylePalette.onAccent} />
                     )}
                   </TouchableOpacity>
                 </View>
               )}
               {isLoading ? (
-                <ActivityIndicator color="#0ac7b8" size="small" style={styles.loadingIndicator} />
+                <ActivityIndicator color={stylePalette.textPrimary} size="small" style={styles.loadingIndicator} />
               ) : (
                 <DraggableFlatList
                   data={categories}
+                  extraData={`${selectedCategory}-${palette.isDark}`}
                   renderItem={renderCategoryItem}
                   keyExtractor={(item) => item.id.toString()}
                   onDragEnd={handleDragEnd}
@@ -780,11 +861,11 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
               activeOpacity={0.8}
             >
               {isAddingExpense ? (
-                <ActivityIndicator color="white" size="small" />
+                <ActivityIndicator color={isFormValid ? palette.onAccent : palette.textMuted} size="small" />
               ) : (
                 <>
-                  <MaterialIcons name="add-circle-outline" size={24} color="white" />
-                  <Text style={styles.buttonText}>Add Expense</Text>
+                  <MaterialIcons name="add-circle-outline" size={20} color={isFormValid ? palette.onAccent : palette.textMuted} />
+                  <Text style={[styles.buttonText, { color: isFormValid ? palette.onAccent : palette.textMuted }]}>Add expense</Text>
                 </>
               )}
             </TouchableOpacity>
@@ -794,10 +875,14 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
         </GestureHandlerRootView>
       </Modal>
       {!isBottomSheetOpen && (
-        <Pressable style={styles.AddExpenseButton} onPress={handleOpen}>
-          <MaterialIcons name="add-circle-outline" size={24} color="white" />
-          <Text style={styles.buttonText}>New Expense</Text>
-        </Pressable>
+        <AnimatedPressable
+          style={[styles.AddExpenseButton, { backgroundColor: palette.accent, shadowColor: palette.accent }]}
+          onPress={handleOpen}
+          scaleTo={0.96}
+        >
+          <MaterialIcons name="add-circle-outline" size={21} color={palette.onAccent} />
+          <Text style={[styles.buttonText, { color: palette.onAccent }]}>Add expense</Text>
+        </AnimatedPressable>
       )}
       {/* Manage Category Modal (Rename / Delete) */}
       <Modal
@@ -813,16 +898,16 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
               onPress={() => setIsModalVisible(false)}
               activeOpacity={0.7}
             >
-              <Ionicons name="close" size={24} color="#666" />
+              <Ionicons name="close" size={22} color={stylePalette.textSecondary} />
             </TouchableOpacity>
-            <MaterialIcons name="edit" size={40} color="#0ac7b8" style={styles.warningIcon} />
+            <MaterialIcons name="edit" size={32} color={stylePalette.textPrimary} style={styles.warningIcon} />
             <Text style={styles.warningTitle}>Manage Category</Text>
             <Text style={styles.renameLabel}>Rename "{categoryToDelete?.name}"</Text>
             <View style={styles.renameRow}>
               <TextInput
                 style={styles.renameInput}
                 placeholder="Category name"
-                placeholderTextColor="#999"
+                placeholderTextColor={palette.textMuted}
                 value={renameCategoryName}
                 onChangeText={setRenameCategoryName}
                 maxLength={20}
@@ -837,7 +922,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 activeOpacity={0.8}
               >
                 {isRenamingCategory ? (
-                  <ActivityIndicator color="white" size="small" />
+                  <ActivityIndicator color={stylePalette.onPrimary} size="small" />
                 ) : (
                   <Text style={styles.renameSaveButtonText}>Save</Text>
                 )}
@@ -874,10 +959,10 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
               onPress={() => setProfileModalVisible(false)}
               style={styles.closeModalButton}
             >
-              <Ionicons name="close" size={24} color="#666" />
+              <Ionicons name="close" size={22} color={stylePalette.textSecondary} />
             </Pressable>
             <View style={styles.profileContent}>
-              <Ionicons name="person-circle" size={64} color="#0ac7b8" />
+              <Ionicons name="person-circle" size={58} color={stylePalette.textPrimary} />
               <Text style={styles.profileTitle}>Account</Text>
             </View>
             <TouchableOpacity
@@ -887,7 +972,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 router.push("/account");
               }}
             >
-              <MaterialIcons name="settings" size={20} color="#333" />
+              <MaterialIcons name="settings" size={20} color={stylePalette.textSecondary} />
               <Text style={styles.manageAccountButtonText}>Manage Account</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -897,7 +982,7 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 router.push("/automation");
               }}
             >
-              <MaterialIcons name="refresh" size={20} color="#333" />
+              <MaterialIcons name="refresh" size={20} color={stylePalette.textSecondary} />
               <Text style={styles.manageAccountButtonText}>Automation</Text>
             </TouchableOpacity>
             <TouchableOpacity
@@ -908,8 +993,8 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
               }}
               disabled={true}
             >
-              <MaterialIcons name="build" size={20} color="#333" />
-              <Text style={styles.manageAccountButtonText}>Tools (🚧🔜)</Text>
+              <MaterialIcons name="build" size={20} color={stylePalette.textSecondary} />
+              <Text style={[styles.manageAccountButtonText, { color: palette.textMuted }]}>Tools (Coming soon)</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.manageAccountButton}
@@ -918,14 +1003,67 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
                 setTutorialVisible(true);
               }}
             >
-              <MaterialIcons name="school" size={20} color="#333" />
+              <MaterialIcons name="school" size={20} color={stylePalette.textSecondary} />
               <Text style={styles.manageAccountButtonText}>App Tutorial</Text>
             </TouchableOpacity>
+            <View style={{ width: '100%', marginTop: 14 }}>
+              <Text style={{ color: palette.textSecondary, fontSize: 12, fontFamily: 'InterSemiBold', marginBottom: 8 }}>
+                Appearance
+              </Text>
+              <View style={{ flexDirection: 'row', backgroundColor: palette.surface, borderRadius: 10, padding: 3, gap: 2 }}>
+                {(['light', 'dark', 'system'] as ThemeMode[]).map((opt) => {
+                  const active = themeMode === opt;
+                  return (
+                    <TouchableOpacity
+                      key={opt}
+                      onPress={() => setThemeMode(opt)}
+                      style={{
+                        flex: 1,
+                        paddingVertical: 7,
+                        borderRadius: 8,
+                        alignItems: 'center',
+                        backgroundColor: active ? palette.primary : 'transparent',
+                      }}
+                    >
+                      <Text
+                        style={{
+                          fontSize: 12,
+                          fontFamily: 'InterSemiBold',
+                          color: active ? palette.onPrimary : palette.textSecondary,
+                          textTransform: 'capitalize',
+                        }}
+                      >
+                        {opt}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+            <View style={[styles.soundSettingRow, { backgroundColor: palette.surfaceElevated, borderColor: palette.separator }]}>
+              <View style={styles.soundSettingLeft}>
+                <Ionicons
+                  name={soundEnabled ? 'volume-high-outline' : 'volume-mute-outline'}
+                  size={20}
+                  color={soundEnabled ? palette.accent : palette.textMuted}
+                />
+                <Text style={styles.soundSettingLabel}>Sound Effects</Text>
+              </View>
+              <Switch
+                value={soundEnabled}
+                onValueChange={(val) => {
+                  setSoundEnabledState(val);
+                  setSoundEnabled(val);
+                }}
+                trackColor={{ false: palette.separator, true: palette.accent }}
+                thumbColor="#FFFFFF"
+              />
+            </View>
             <TouchableOpacity
               style={styles.logoutButton}
               onPress={handleLogOut}
             >
-              <MaterialIcons name="logout" size={20} color="white" />
+              <MaterialIcons name="logout" size={20} color="#FF453A" />
               <Text style={styles.logoutButtonText}>Logout</Text>
             </TouchableOpacity>
           </View>
@@ -935,14 +1073,24 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
         visible={tutorialVisible}
         onClose={handleCloseTutorial}
       />
-      {/* Date Picker Modal - UNCHANGED */}
+      {/* Date Picker Modal */}
       <Modal visible={openModal} transparent={true} animationType="slide">
         <View style={styles.modalContainer1}>
           <View style={styles.datePickerContent1}>
             <DatePicker
               mode="calendar"
               onSelectedChange={handleDateChange}
-              selected={date}
+              selected={date.replace(/-/g, '/')}
+              current={date.replace(/-/g, '/')}
+              options={{
+                backgroundColor: palette.surface,
+                textHeaderColor: palette.textPrimary,
+                textDefaultColor: palette.textPrimary,
+                textSecondaryColor: palette.textSecondary,
+                selectedTextColor: palette.onPrimary,
+                mainColor: palette.primary,
+                borderColor: palette.separator,
+              }}
             />
             <Pressable onPress={() => setOpenModal(false)} style={styles.closeButton}>
               <Text style={styles.closeButtonText}>Close</Text>
@@ -964,10 +1112,10 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
               onPress={() => setCategoryInfoModalVisible(false)}
               activeOpacity={0.7}
             >
-              <Ionicons name="close" size={24} color="#666" />
+              <Ionicons name="close" size={22} color={stylePalette.textSecondary} />
             </TouchableOpacity>
             <View style={styles.infoModalHeader}>
-              <Ionicons name="information-circle" size={32} color="#0ac7b8" />
+              <Ionicons name="information-circle" size={32} color={stylePalette.textPrimary} />
               <Text style={styles.infoModalTitle}>Category Instructions</Text>
             </View>
             <View style={styles.instructionsList}>
@@ -1004,21 +1152,21 @@ const User: React.FC<UserPageProp> = ({ userID, toggleScroll }) => {
   );
 };
 export default User;
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#171223',
+    backgroundColor: palette.bg,
   },
   icon: {
     marginHorizontal: 10,
-    color: 'black',
+    color: palette.textPrimary,
     alignSelf: 'flex-end'
   },
   AppNameText: {
-    color: 'white',
-    fontSize: 30,
-    fontWeight: '700',
-    letterSpacing: 2,
+    color: palette.textPrimary,
+    fontSize: 22,
+    fontFamily: 'InterBold',
+    letterSpacing: -0.4,
   },
   AppBar: {
     flex: 1,
@@ -1032,28 +1180,45 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#0ac7b8',
-    borderRadius: 25,
-    paddingVertical: 18,
-    marginTop: 15,
-    marginBottom: 25,
+    backgroundColor: palette.accent,
+    borderRadius: 999,
+    height: 54,
+    marginTop: 6,
+    marginBottom: 10,
     marginHorizontal: 20,
-    elevation: 8,
-    shadowColor: '#0ac7b8',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
     gap: 8,
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.28,
+    shadowRadius: 12,
+    elevation: 5,
+  },
+  quickAmountsRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginTop: 10,
+  },
+  quickAmountChip: {
+    flex: 1,
+    backgroundColor: palette.surfaceElevated,
+    paddingVertical: 9,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  quickAmountText: {
+    color: palette.textPrimary,
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
+    fontVariant: ['tabular-nums'],
   },
   buttonText: {
-    color: 'white',
-    fontWeight: '600',
-    fontSize: 18,
+    color: palette.onPrimary,
+    fontFamily: 'InterBold',
+    fontSize: 15,
   },
   sheetModalOverlay: {
     flex: 1,
     justifyContent: 'flex-end',
-    backgroundColor: 'rgba(0, 0, 0, 0.55)',
+    backgroundColor: palette.surfaceOverlay,
   },
   sheetBackdrop: {
     ...StyleSheet.absoluteFillObject,
@@ -1063,19 +1228,22 @@ const styles = StyleSheet.create({
     maxHeight: '90%',
   },
   sheetContainer: {
-    backgroundColor: '#1a1529',
+    backgroundColor: palette.surface,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    borderTopWidth: 1,
+    borderColor: palette.separator,
     paddingTop: 10,
     maxHeight: '100%',
   },
   sheetHandle: {
     alignSelf: 'center',
-    width: 40,
+    width: 36,
     height: 4,
     borderRadius: 2,
-    backgroundColor: 'rgba(255, 255, 255, 0.3)',
-    marginBottom: 8,
+    backgroundColor: palette.textMuted,
+    opacity: 0.35,
+    marginBottom: 10,
   },
   sheetHeaderRight: {
     flexDirection: 'row',
@@ -1086,132 +1254,139 @@ const styles = StyleSheet.create({
     padding: 4,
   },
   mainTextBS: {
-    color: 'white',
-    fontSize: 22,
-    fontWeight: '600',
-    letterSpacing: 0.5,
+    color: palette.textPrimary,
+    fontSize: 20,
+    fontFamily: 'InterBold',
+    letterSpacing: -0.3,
   },
   bottomSheetContent: {
     paddingHorizontal: 20,
     paddingTop: 4,
-    paddingBottom: 20,
+    paddingBottom: 24,
   },
   bottomSheetHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 18,
     paddingBottom: 12,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
+    borderBottomColor: palette.separator,
   },
   dateButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(10, 199, 184, 0.1)',
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 12,
+    backgroundColor: palette.surfaceElevated,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: 'rgba(10, 199, 184, 0.3)',
+    borderColor: palette.separator,
     gap: 6,
   },
   dateButtonText: {
-    color: '#0ac7b8',
-    fontSize: 14,
-    fontWeight: '600',
+    color: palette.textPrimary,
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
   },
   inputSection: {
     marginBottom: 16,
   },
   inputLabel: {
-    color: 'white',
-    fontSize: 16,
-    fontWeight: '500',
+    color: palette.textSecondary,
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
     marginBottom: 8,
   },
   amountInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2a2438',
-    borderRadius: 16,
-    padding: 16,
-    borderWidth: 2,
-    borderColor: 'transparent',
+    backgroundColor: palette.surfaceElevated,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 14,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   inputError: {
-    borderColor: '#ff4444',
+    borderColor: '#FF453A',
   },
   currencySymbol: {
-    color: '#0ac7b8',
-    fontSize: 24,
-    fontWeight: '600',
+    color: palette.textPrimary,
+    fontSize: 26,
+    fontFamily: 'InterBold',
     marginRight: 8,
   },
   amountInput: {
     flex: 1,
-    color: 'white',
-    fontSize: 24,
-    fontWeight: '500',
+    color: palette.textPrimary,
+    fontSize: 26,
+    fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
     padding: 0,
   },
   errorText: {
-    color: '#ff4444',
+    color: '#FF453A',
     fontSize: 12,
-    marginTop: 4,
-    marginLeft: 4,
+    fontFamily: 'InterRegular',
+    marginTop: 5,
+    marginLeft: 2,
   },
   paymentMethodsContainer: {
     flexDirection: 'row',
-    justifyContent: 'space-around',
-    gap: 12,
+    gap: 10,
   },
   paymentMethodButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 16,
-    borderRadius: 16,
+    backgroundColor: palette.surfaceElevated,
+    paddingVertical: 13,
+    paddingHorizontal: 16,
+    borderRadius: 12,
     gap: 8,
     flex: 1,
     justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   selectedPaymentMethod: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.accent,
+    borderColor: palette.accent,
   },
   paymentMethodText: {
-    color: '#888',
-    fontSize: 14,
-    fontWeight: '500',
+    color: palette.textSecondary,
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
   },
   selectedPaymentMethodText: {
-    color: 'white',
+    color: palette.onAccent,
   },
   categoryScrollView: {
     maxHeight: 120,
   },
   categoryListContent: {
     gap: 8,
-    paddingHorizontal: 4,
+    paddingHorizontal: 2,
   },
   categoryPill: {
-    borderRadius: 16,
-    backgroundColor: 'rgba(255, 255, 255, 0.1)',
-    padding: 16,
-    marginHorizontal: 4,
-    minWidth: 80,
+    borderRadius: 12,
+    backgroundColor: palette.surfaceElevated,
+    paddingVertical: 11,
+    paddingHorizontal: 15,
+    marginRight: 8,
+    minWidth: 74,
     alignItems: 'center',
-    borderWidth: 2,
-    borderColor: 'transparent',
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   selectedCategoryPill: {
-    backgroundColor: '#0ac7b8',
-    borderColor: '#0ac7b8',
+    backgroundColor: palette.accentSoft,
+    borderColor: palette.accent,
   },
   categoryText: {
-    color: 'white',
-    fontSize: 12,
-    fontWeight: '500',
+    color: palette.textPrimary,
+    fontSize: 13,
+    fontFamily: 'InterSemiBold',
     textAlign: 'center',
   },
   categoryCheckmark: {
@@ -1223,15 +1398,18 @@ const styles = StyleSheet.create({
   descriptionInputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#2a2438',
-    borderRadius: 14,
+    backgroundColor: palette.surfaceElevated,
+    borderRadius: 12,
     paddingHorizontal: 14,
     height: 48,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   descriptionInput: {
     flex: 1,
-    color: 'white',
-    fontSize: 15,
+    color: palette.textPrimary,
+    fontSize: 14,
+    fontFamily: 'InterRegular',
     padding: 0,
   },
   categoryTitleRow: {
@@ -1242,16 +1420,18 @@ const styles = StyleSheet.create({
   newCategoryToggleBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: 'rgba(10, 199, 184, 0.12)',
+    backgroundColor: palette.surfaceElevated,
     paddingHorizontal: 10,
     paddingVertical: 5,
-    borderRadius: 10,
+    borderRadius: 8,
     gap: 4,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   newCategoryToggleText: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: 'InterSemiBold',
   },
   newCategoryContainer: {
     flexDirection: 'row',
@@ -1262,15 +1442,18 @@ const styles = StyleSheet.create({
   },
   newCategoryInput: {
     flex: 1,
-    backgroundColor: '#2a2438',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 12,
     paddingHorizontal: 14,
     height: 44,
-    color: 'white',
+    color: palette.textPrimary,
     fontSize: 14,
+    fontFamily: 'InterRegular',
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   addCategoryButton: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.accent,
     borderRadius: 12,
     width: 44,
     height: 44,
@@ -1281,60 +1464,58 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   addExpenseButton: {
-    backgroundColor: '#0ac7b8',
-    borderRadius: 20,
-    paddingVertical: 18,
+    backgroundColor: palette.accent,
+    borderRadius: 14,
+    height: 52,
     alignItems: 'center',
     flexDirection: 'row',
     justifyContent: 'center',
     gap: 8,
-    elevation: 4,
-    shadowColor: '#0ac7b8',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.3,
-    shadowRadius: 4,
-    // paddingBottom:100,
   },
   addExpenseButtonDisabled: {
-    backgroundColor: 'rgba(10, 199, 184, 0.4)',
-    elevation: 0,
-    shadowOpacity: 0,
-    // paddingBottom:50,
+    backgroundColor: palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   modalContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.7)',
+    backgroundColor: palette.surfaceOverlay,
+    padding: 20,
   },
   modalContent: {
-    backgroundColor: 'white',
-    padding: 24,
+    backgroundColor: palette.surface,
+    padding: 22,
     borderRadius: 20,
-    width: '85%',
+    width: '100%',
+    maxWidth: 360,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   warningIcon: {
-    marginBottom: 16,
-  },
-  warningTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#333',
     marginBottom: 12,
   },
+  warningTitle: {
+    fontSize: 19,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+    marginBottom: 8,
+  },
   modalText: {
-    marginBottom: 24,
-    fontSize: 16,
+    marginBottom: 18,
+    fontSize: 14,
+    fontFamily: 'InterRegular',
     textAlign: 'center',
-    color: '#666',
-    lineHeight: 22,
+    color: palette.textSecondary,
+    lineHeight: 20,
   },
   renameLabel: {
     alignSelf: 'flex-start',
-    fontSize: 13,
-    fontWeight: '500',
-    color: '#666',
+    fontSize: 12,
+    fontFamily: 'InterSemiBold',
+    color: palette.textSecondary,
     marginBottom: 8,
   },
   renameRow: {
@@ -1345,17 +1526,18 @@ const styles = StyleSheet.create({
   },
   renameInput: {
     flex: 1,
-    backgroundColor: '#f5f5f5',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 12,
     paddingHorizontal: 14,
     height: 44,
-    fontSize: 15,
-    color: '#333',
+    fontSize: 14,
+    fontFamily: 'InterRegular',
+    color: palette.textPrimary,
     borderWidth: 1,
-    borderColor: '#e0e0e0',
+    borderColor: palette.separator,
   },
   renameSaveButton: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
     borderRadius: 12,
     paddingHorizontal: 16,
     height: 44,
@@ -1363,134 +1545,142 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   renameSaveButtonText: {
-    color: 'white',
-    fontSize: 15,
-    fontWeight: '600',
+    color: palette.onPrimary,
+    fontSize: 14,
+    fontFamily: 'InterBold',
   },
   modalDivider: {
     height: 1,
-    backgroundColor: '#eee',
+    backgroundColor: palette.separator,
     width: '100%',
     marginVertical: 18,
   },
   modalButtons: {
     flexDirection: 'row',
-    gap: 12,
+    gap: 10,
     width: '100%',
   },
   modalButton: {
     flex: 1,
-    paddingVertical: 12,
+    height: 44,
     borderRadius: 12,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelButton: {
-    backgroundColor: '#f5f5f5',
+    backgroundColor: palette.surfaceElevated,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   deleteButton: {
-    backgroundColor: '#ff4444',
+    backgroundColor: 'rgba(248, 113, 113, 0.16)',
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.3)',
   },
   cancelButtonText: {
-    color: '#666',
-    fontSize: 16,
-    fontWeight: '500',
+    color: palette.textPrimary,
+    fontSize: 14,
+    fontFamily: 'InterSemiBold',
   },
   deleteButtonText: {
-    color: 'white',
-    fontSize: 16,
-    fontWeight: '500',
+    color: '#FF453A',
+    fontSize: 14,
+    fontFamily: 'InterSemiBold',
   },
   centeredView: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: palette.surfaceOverlay,
+    padding: 20,
   },
   modalView: {
-    margin: 20,
-    backgroundColor: 'white',
-    borderRadius: 24,
-    padding: 24,
-    width: '85%',
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 8,
-    elevation: 8,
+    backgroundColor: palette.surface,
+    borderRadius: 22,
+    padding: 22,
+    width: '100%',
+    maxWidth: 360,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   closeModalButton: {
     alignSelf: 'flex-end',
-    padding: 8,
+    padding: 6,
   },
   profileContent: {
     alignItems: 'center',
-    marginVertical: 20,
+    marginVertical: 12,
   },
   profileTitle: {
-    fontSize: 24,
-    fontWeight: '600',
-    color: '#333',
-    marginTop: 12,
+    fontSize: 20,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+    marginTop: 10,
   },
   manageAccountButton: {
-    backgroundColor: '#f0f0f0',
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 24,
+    backgroundColor: palette.surfaceElevated,
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
-    // gap: 8,
-    marginTop: 20,
+    marginTop: 14,
+    width: '100%',
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   manageAccountButtonText: {
-    color: '#333', // Darker text color
-    fontSize: 16,
-    fontWeight: '600',
-    marginLeft: 10, // Space between icon and text
+    color: palette.textPrimary,
+    fontSize: 14,
+    fontFamily: 'InterSemiBold',
+    marginLeft: 10,
   },
   logoutButton: {
-    backgroundColor: '#ff4444',
-    borderRadius: 16,
-    paddingVertical: 14,
-    paddingHorizontal: 24,
+    backgroundColor: 'rgba(248, 113, 113, 0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(248, 113, 113, 0.28)',
+    borderRadius: 12,
+    paddingVertical: 13,
+    paddingHorizontal: 18,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 8,
-    marginTop: 20,
+    marginTop: 16,
+    width: '100%',
   },
   logoutButtonText: {
-    color: 'white',
-    fontSize: 16,
-    fontWeight: '500',
+    color: '#FF453A',
+    fontSize: 14,
+    fontFamily: 'InterSemiBold',
   },
-  // Date picker modal styles - UNCHANGED
   modalContainer1: {
     flex: 1,
     justifyContent: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.3)',
+    backgroundColor: palette.surfaceOverlay,
+    padding: 16,
   },
   datePickerContent1: {
-    backgroundColor: 'white',
-    marginHorizontal: 20,
-    borderRadius: 10,
-    paddingBottom: 10
+    backgroundColor: palette.surface,
+    borderRadius: 20,
+    padding: 16,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   closeButton: {
-    backgroundColor: '#0ac7b8',
-    padding: 15,
+    backgroundColor: palette.primary,
+    height: 44,
     alignItems: 'center',
-    borderRadius: 25,
-    marginTop: 20,
-    width: '50%',
+    justifyContent: 'center',
+    borderRadius: 12,
+    marginTop: 14,
+    width: '100%',
     alignSelf: 'center'
   },
   closeButtonText: {
-    fontWeight: '500',
-    fontSize: 17,
-    letterSpacing: 2,
+    fontFamily: 'InterBold',
+    fontSize: 14,
+    color: palette.onPrimary,
   },
   categoryHeaderWithInfo: {
     flexDirection: 'row',
@@ -1499,89 +1689,96 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   infoButton: {
-    padding: 4,
-    borderRadius: 12,
-    backgroundColor: 'rgba(10, 199, 184, 0.1)',
+    padding: 5,
+    borderRadius: 8,
+    backgroundColor: palette.surfaceElevated,
   },
   infoModalContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: palette.surfaceOverlay,
+    padding: 20,
   },
   infoModalContent: {
-    backgroundColor: 'white',
+    backgroundColor: palette.surface,
     borderRadius: 20,
-    padding: 24,
-    width: '85%',
+    padding: 22,
+    width: '100%',
     maxWidth: 350,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   infoModalCloseButton: {
     alignSelf: 'flex-end',
     padding: 4,
-    marginBottom: 8,
+    marginBottom: 4,
   },
   infoModalHeader: {
     alignItems: 'center',
-    marginBottom: 20,
+    marginBottom: 16,
   },
   infoModalTitle: {
-    fontSize: 20,
-    fontWeight: '600',
-    color: '#333',
+    fontSize: 18,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
     marginTop: 8,
   },
   instructionsList: {
-    marginBottom: 24,
+    marginBottom: 18,
   },
   instructionItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 12,
-    paddingHorizontal: 16,
-    backgroundColor: '#f8f9fa',
+    paddingVertical: 11,
+    paddingHorizontal: 14,
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 12,
     marginBottom: 8,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   instructionText: {
-    fontSize: 14,
-    color: '#666',
+    fontSize: 13,
+    fontFamily: 'InterRegular',
+    color: palette.textSecondary,
     marginLeft: 12,
     flex: 1,
   },
   instructionBold: {
-    fontWeight: '600',
-    color: '#333',
+    fontFamily: 'InterSemiBold',
+    color: palette.textPrimary,
   },
   infoModalGotItButton: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
     borderRadius: 12,
-    paddingVertical: 12,
+    height: 44,
     alignItems: 'center',
+    justifyContent: 'center',
   },
   infoModalGotItText: {
-    color: 'white',
-    fontSize: 16,
-    fontWeight: '600',
+    color: palette.onPrimary,
+    fontSize: 14,
+    fontFamily: 'InterBold',
   },
   syncBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginHorizontal: 16,
-    marginBottom: 8,
+    marginBottom: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 12,
     borderWidth: 1,
   },
   syncBannerOffline: {
-    backgroundColor: 'rgba(254, 174, 101, 0.12)',
-    borderColor: 'rgba(254, 174, 101, 0.35)',
+    backgroundColor: 'rgba(251, 191, 36, 0.1)',
+    borderColor: 'rgba(251, 191, 36, 0.25)',
   },
   syncBannerOnline: {
-    backgroundColor: 'rgba(10, 199, 184, 0.12)',
-    borderColor: 'rgba(10, 199, 184, 0.35)',
+    backgroundColor: 'rgba(16, 185, 129, 0.1)',
+    borderColor: palette.separator,
   },
   syncBannerLeft: {
     flexDirection: 'row',
@@ -1590,21 +1787,53 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   syncBannerText: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 12.5,
-    fontWeight: '500',
+    fontFamily: 'InterSemiBold',
     flexShrink: 1,
   },
   syncNowBtn: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: 8,
     marginLeft: 8,
   },
   syncNowText: {
-    color: '#171223',
+    color: palette.onPrimary,
     fontSize: 12,
-    fontWeight: '700',
+    fontFamily: 'InterBold',
   },
-});
+  liveTotalPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 999,
+    marginLeft: 8,
+  },
+  liveTotalText: {
+    fontSize: 13,
+    fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
+  },
+  soundSettingRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: 14,
+  },
+  soundSettingLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  soundSettingLabel: {
+    color: palette.textPrimary,
+    fontSize: 14,
+    fontFamily: 'InterSemiBold',
+  },
+}));

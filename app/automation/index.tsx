@@ -1,438 +1,619 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-    View,
-    Text,
-    StyleSheet,
-    TouchableOpacity,
-    FlatList,
-    Alert,
-    RefreshControl,
-    ActivityIndicator,
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  FlatList,
+  Alert,
+  RefreshControl,
+  ActivityIndicator,
 } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { getValueFor } from '../../utils/secureStore';
 import { RecurringExpense } from '../../utils/recurringExpenseTypes';
 import {
-    getRecurringExpenses,
-    saveRecurringExpense,
-    deleteRecurringExpense,
-    toggleRecurringExpenseStatus,
+  getRecurringExpenses,
+  saveRecurringExpense,
+  deleteRecurringExpense,
+  toggleRecurringExpenseStatus,
 } from '../../utils/recurringExpenseDB';
 import {
-    getRecurrenceDescription,
-    getNextDueDateString,
+  getRecurrenceDescription,
+  getNextDueDateString,
 } from '../../utils/recurringExpenseProcessor';
 import RecurringExpenseModal from '../components/RecurringExpenseModal';
 import { getCategoriesForUser } from '../../utils/database';
+import { AnimatedEntrance, AnimatedPressable } from '../components/AnimatedPrimitives';
 
 type Category = {
-    id: string;
-    name: string;
-    user_id: string;
+  id: string;
+  name: string;
+  user_id: string;
 };
 
 export default function AutomationScreen() {
-    const [userID, setUserID] = useState<string>('');
-    const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>([]);
-    const [categories, setCategories] = useState<Category[]>([]);
-    const [loading, setLoading] = useState(true);
-    const [refreshing, setRefreshing] = useState(false);
-    const [modalVisible, setModalVisible] = useState(false);
-    const [selectedExpense, setSelectedExpense] = useState<RecurringExpense | null>(null);
+  const { palette } = useStyleTheme();
+  const styles = getStyles(palette);
 
-    useEffect(() => {
-        const fetchUser = async () => {
-            const storedUserId = await getValueFor('user_id');
-            if (storedUserId) {
-                setUserID(storedUserId);
-                await loadData(storedUserId);
-            } else {
-                router.replace('/login');
-            }
-        };
+  const [userID, setUserID] = useState<string>('');
+  const [recurringExpenses, setRecurringExpenses] = useState<RecurringExpense[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [selectedExpense, setSelectedExpense] = useState<RecurringExpense | null>(null);
 
-        fetchUser();
-    }, []);
-
-    const loadData = async (userId: string) => {
-        try {
-            setLoading(true);
-
-            // Load categories
-            const cats = await getCategoriesForUser(userId);
-            setCategories(cats);
-
-            // Load recurring expenses (processing is handled on app startup in user/index.tsx)
-            const expenses = await getRecurringExpenses(userId);
-            setRecurringExpenses(expenses);
-        } catch (error) {
-            console.error('Error loading data:', error);
-            Alert.alert('Error', 'Failed to load recurring expenses.');
-        } finally {
-            setLoading(false);
-        }
+  useEffect(() => {
+    const fetchUser = async () => {
+      const storedUserId = await getValueFor('user_id');
+      if (storedUserId) {
+        setUserID(storedUserId);
+        await loadData(storedUserId);
+      } else {
+        router.replace('/login');
+      }
     };
+    fetchUser();
+  }, []);
 
-    const onRefresh = useCallback(async () => {
-        if (!userID) return;
-        setRefreshing(true);
-        await loadData(userID);
-        setRefreshing(false);
-    }, [userID]);
-
-    const handleAddNew = () => {
-        setSelectedExpense(null);
-        setModalVisible(true);
-    };
-
-    const handleEdit = (expense: RecurringExpense) => {
-        setSelectedExpense(expense);
-        setModalVisible(true);
-    };
-
-    const handleSave = async (expenseData: Partial<RecurringExpense>) => {
-        try {
-            await saveRecurringExpense(userID, expenseData);
-            await loadData(userID);
-            Alert.alert('Success', 'Recurring expense saved successfully!');
-        } catch (error) {
-            console.error('Error saving recurring expense:', error);
-            Alert.alert('Error', 'Failed to save recurring expense.');
-        }
-    };
-
-    const handleDelete = async (expenseId: string) => {
-        try {
-            await deleteRecurringExpense(userID, expenseId);
-            await loadData(userID);
-            Alert.alert('Success', 'Recurring expense deleted successfully!');
-        } catch (error) {
-            console.error('Error deleting recurring expense:', error);
-            Alert.alert('Error', 'Failed to delete recurring expense.');
-        }
-    };
-
-    const handleToggleStatus = async (expense: RecurringExpense) => {
-        try {
-            await toggleRecurringExpenseStatus(userID, expense.id);
-            await loadData(userID);
-        } catch (error) {
-            console.error('Error toggling status:', error);
-            Alert.alert('Error', 'Failed to update status.');
-        }
-    };
-
-    const getCategoryName = (categoryId: string): string => {
-        const category = categories.find(c => c.id === categoryId);
-        return category ? category.name : 'Unknown';
-    };
-
-    const renderExpenseItem = ({ item }: { item: RecurringExpense }) => {
-        const categoryName = getCategoryName(item.category_id);
-        const recurrenceDesc = getRecurrenceDescription(item);
-        const nextDueDate = getNextDueDateString(item);
-        const isOverdue = nextDueDate === 'Overdue';
-
-        return (
-            <TouchableOpacity
-                style={[styles.expenseCard, !item.is_active && styles.inactiveCard]}
-                onPress={() => handleEdit(item)}
-            >
-                <View style={styles.cardHeader}>
-                    <View style={styles.cardHeaderLeft}>
-                        <Text style={styles.expenseAmount}>₹{item.amount.toFixed(2)}</Text>
-                        {!item.is_active && (
-                            <View style={styles.inactiveBadge}>
-                                <Text style={styles.inactiveBadgeText}>Paused</Text>
-                            </View>
-                        )}
-                    </View>
-                    <TouchableOpacity
-                        onPress={() => handleToggleStatus(item)}
-                        style={styles.toggleButton}
-                    >
-                        <Ionicons
-                            name={item.is_active ? 'pause-circle' : 'play-circle'}
-                            size={28}
-                            color={item.is_active ? '#FF9800' : '#4CAF50'}
-                        />
-                    </TouchableOpacity>
-                </View>
-
-                <View style={styles.cardBody}>
-                    <View style={styles.detailRow}>
-                        <Ionicons name="pricetag-outline" size={16} color="#B0B0B0" />
-                        <Text style={styles.detailText}>{categoryName}</Text>
-                    </View>
-
-                    <View style={styles.detailRow}>
-                        <Ionicons name="document-text-outline" size={16} color="#B0B0B0" />
-                        <Text style={styles.detailText}>{item.description}</Text>
-                    </View>
-
-                    <View style={styles.detailRow}>
-                        <Ionicons name="repeat-outline" size={16} color="#B0B0B0" />
-                        <Text style={styles.detailText}>{recurrenceDesc}</Text>
-                    </View>
-
-                    {item.is_active && (
-                        <View style={styles.detailRow}>
-                            <Ionicons
-                                name="calendar-outline"
-                                size={16}
-                                color={isOverdue ? '#FF6B6B' : '#4ECDC4'}
-                            />
-                            <Text style={[styles.detailText, isOverdue && styles.overdueText]}>
-                                Next: {nextDueDate}
-                            </Text>
-                        </View>
-                    )}
-
-                    {item.occurrences_created > 0 && (
-                        <View style={styles.detailRow}>
-                            <Ionicons name="checkmark-circle-outline" size={16} color="#4CAF50" />
-                            <Text style={styles.detailText}>
-                                Created: {item.occurrences_created} time{item.occurrences_created !== 1 ? 's' : ''}
-                            </Text>
-                        </View>
-                    )}
-                </View>
-            </TouchableOpacity>
-        );
-    };
-
-    const renderEmptyState = () => (
-        <View style={styles.emptyState}>
-            <Ionicons name="repeat-outline" size={80} color="#444" />
-            <Text style={styles.emptyStateTitle}>No Recurring Expenses</Text>
-            <Text style={styles.emptyStateText}>
-                Automate your regular expenses like rent, subscriptions, and bills.
-            </Text>
-            <TouchableOpacity style={styles.emptyStateButton} onPress={handleAddNew}>
-                <Ionicons name="add-circle-outline" size={24} color="white" />
-                <Text style={styles.emptyStateButtonText}>Create Your First</Text>
-            </TouchableOpacity>
-        </View>
-    );
-
-    if (loading) {
-        return (
-            <SafeAreaView style={styles.container}>
-                <StatusBar backgroundColor="#171223" />
-                <View style={styles.loadingContainer}>
-                    <ActivityIndicator size="large" color="#4ECDC4" />
-                    <Text style={styles.loadingText}>Loading...</Text>
-                </View>
-            </SafeAreaView>
-        );
+  const loadData = async (userId: string) => {
+    try {
+      setLoading(true);
+      const [cats, expenses] = await Promise.all([
+        getCategoriesForUser(userId),
+        getRecurringExpenses(userId),
+      ]);
+      setCategories(cats);
+      setRecurringExpenses(expenses);
+    } catch (error) {
+      console.error('Error loading data:', error);
+      Alert.alert('Error', 'Failed to load recurring expenses.');
+    } finally {
+      setLoading(false);
     }
+  };
+
+  const onRefresh = useCallback(async () => {
+    if (!userID) return;
+    setRefreshing(true);
+    try {
+      const [cats, expenses] = await Promise.all([
+        getCategoriesForUser(userID),
+        getRecurringExpenses(userID),
+      ]);
+      setCategories(cats);
+      setRecurringExpenses(expenses);
+    } catch (error) {
+      console.error('Error refreshing:', error);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [userID]);
+
+  const handleAddNew = () => {
+    setSelectedExpense(null);
+    setModalVisible(true);
+  };
+
+  const handleEdit = (expense: RecurringExpense) => {
+    setSelectedExpense(expense);
+    setModalVisible(true);
+  };
+
+  const handleSave = async (expenseData: Partial<RecurringExpense>) => {
+    try {
+      await saveRecurringExpense(userID, expenseData);
+      const expenses = await getRecurringExpenses(userID);
+      setRecurringExpenses(expenses);
+    } catch (error) {
+      console.error('Error saving recurring expense:', error);
+      Alert.alert('Error', 'Failed to save recurring expense.');
+    }
+  };
+
+  const handleDelete = async (expenseId: string) => {
+    try {
+      await deleteRecurringExpense(userID, expenseId);
+      setRecurringExpenses((prev) => prev.filter((item) => item.id !== expenseId));
+    } catch (error) {
+      console.error('Error deleting recurring expense:', error);
+      Alert.alert('Error', 'Failed to delete recurring expense.');
+    }
+  };
+
+  const handleToggleStatus = async (expense: RecurringExpense) => {
+    try {
+      await toggleRecurringExpenseStatus(userID, expense.id);
+      setRecurringExpenses((prev) =>
+        prev.map((item) =>
+          item.id === expense.id ? { ...item, is_active: !item.is_active } : item
+        )
+      );
+    } catch (error) {
+      console.error('Error toggling status:', error);
+      Alert.alert('Error', 'Failed to update status.');
+    }
+  };
+
+  const getCategoryName = (categoryId: string): string => {
+    const category = categories.find((c) => String(c.id) === String(categoryId));
+    return category ? category.name : 'Unknown';
+  };
+
+  const summary = useMemo(() => {
+    const active = recurringExpenses.filter((e) => e.is_active);
+    const activeTotal = active.reduce((sum, e) => sum + (Number(e.amount) || 0), 0);
+    return {
+      activeCount: active.length,
+      pausedCount: recurringExpenses.length - active.length,
+      activeTotal,
+    };
+  }, [recurringExpenses]);
+
+  const renderExpenseItem = ({ item, index }: { item: RecurringExpense; index: number }) => {
+    const categoryName = getCategoryName(item.category_id);
+    const recurrenceDesc = getRecurrenceDescription(item);
+    const nextDueDate = getNextDueDateString(item);
+    const isOverdue = nextDueDate === 'Overdue';
 
     return (
-        <SafeAreaView style={styles.container}>
-            <StatusBar backgroundColor="#171223" />
-            {/* Header */}
-            <View style={styles.header}>
-                <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-                    <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
-                </TouchableOpacity>
-                <Text style={styles.headerTitle}>Recurring Expenses</Text>
-                <TouchableOpacity onPress={handleAddNew} style={styles.addButton}>
-                    <Ionicons name="add-circle" size={32} color="#4ECDC4" />
-                </TouchableOpacity>
-            </View>
-
-            {/* Info Banner */}
-            <View style={styles.infoBanner}>
-                <Ionicons name="information-circle-outline" size={20} color="#4ECDC4" />
-                <Text style={styles.infoBannerText}>
-                    Expenses are created automatically when you open the app
+      <AnimatedEntrance index={index} delayMs={40} offsetY={10}>
+        <TouchableOpacity
+          style={[
+            styles.expenseCard,
+            !item.is_active && styles.inactiveCard,
+          ]}
+          onPress={() => handleEdit(item)}
+          activeOpacity={0.78}
+        >
+          <View style={styles.cardHeader}>
+            <View style={styles.cardHeaderLeft}>
+              <View
+                style={[
+                  styles.iconBadge,
+                  {
+                    backgroundColor: item.is_active ? palette.accentSoft : palette.surfaceElevated,
+                  },
+                ]}
+              >
+                <Ionicons
+                  name="repeat"
+                  size={18}
+                  color={item.is_active ? palette.accent : palette.textMuted}
+                />
+              </View>
+              <View style={styles.titleBlock}>
+                <Text style={styles.cardTitle} numberOfLines={1}>
+                  {item.description || categoryName}
                 </Text>
+                <Text style={styles.cardSubtitle} numberOfLines={1}>
+                  {categoryName} · {recurrenceDesc}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.cardHeaderRight}>
+              <Text style={styles.expenseAmount}>
+                ₹{item.amount.toLocaleString('en-IN', { maximumFractionDigits: 2 })}
+              </Text>
+            </View>
+          </View>
+
+          <View style={[styles.cardFooter, { borderTopColor: palette.separator }]}>
+            <View style={styles.badgesRow}>
+              {!item.is_active ? (
+                <View style={[styles.statusPill, { backgroundColor: palette.warningSoft }]}>
+                  <Text style={[styles.statusPillText, { color: palette.warning }]}>Paused</Text>
+                </View>
+              ) : (
+                <View
+                  style={[
+                    styles.statusPill,
+                    { backgroundColor: isOverdue ? palette.dangerSoft : palette.positiveSoft },
+                  ]}
+                >
+                  <Ionicons
+                    name={isOverdue ? 'alert-circle-outline' : 'calendar-outline'}
+                    size={12}
+                    color={isOverdue ? palette.danger : palette.positive}
+                  />
+                  <Text
+                    style={[
+                      styles.statusPillText,
+                      { color: isOverdue ? palette.danger : palette.positive },
+                    ]}
+                  >
+                    Next: {nextDueDate}
+                  </Text>
+                </View>
+              )}
+
+              {item.occurrences_created > 0 && (
+                <View style={[styles.statusPill, { backgroundColor: palette.surfaceElevated }]}>
+                  <Text style={[styles.statusPillText, { color: palette.textSecondary }]}>
+                    {item.occurrences_created}× logged
+                  </Text>
+                </View>
+              )}
             </View>
 
-            {/* List */}
-            <FlatList
-                data={recurringExpenses}
-                renderItem={renderExpenseItem}
-                keyExtractor={(item) => item.id}
-                contentContainerStyle={styles.listContent}
-                refreshControl={
-                    <RefreshControl
-                        refreshing={refreshing}
-                        onRefresh={onRefresh}
-                        tintColor="#4ECDC4"
-                        colors={['#4ECDC4']}
-                    />
-                }
-                ListEmptyComponent={renderEmptyState}
-            />
-
-            {/* Modal */}
-            <RecurringExpenseModal
-                visible={modalVisible}
-                recurringExpense={selectedExpense}
-                onClose={() => {
-                    setModalVisible(false);
-                    setSelectedExpense(null);
-                }}
-                onSave={handleSave}
-                onDelete={handleDelete}
-                userID={userID}
-            />
-        </SafeAreaView>
+            <TouchableOpacity
+              onPress={() => handleToggleStatus(item)}
+              style={[
+                styles.toggleChip,
+                {
+                  backgroundColor: item.is_active ? palette.surfaceElevated : palette.positiveSoft,
+                },
+              ]}
+              hitSlop={6}
+            >
+              <Ionicons
+                name={item.is_active ? 'pause' : 'play'}
+                size={14}
+                color={item.is_active ? palette.textSecondary : palette.positive}
+              />
+              <Text
+                style={[
+                  styles.toggleChipText,
+                  { color: item.is_active ? palette.textSecondary : palette.positive },
+                ]}
+              >
+                {item.is_active ? 'Pause' : 'Resume'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </TouchableOpacity>
+      </AnimatedEntrance>
     );
+  };
+
+  const renderEmptyState = () => (
+    <AnimatedEntrance index={1} style={styles.emptyState}>
+      <View style={[styles.emptyIconCircle, { backgroundColor: palette.accentSoft }]}>
+        <Ionicons name="repeat-outline" size={38} color={palette.accent} />
+      </View>
+      <Text style={styles.emptyStateTitle}>No Recurring Rules</Text>
+      <Text style={styles.emptyStateText}>
+        Automate regular bills, rent, and subscriptions so they log themselves on schedule.
+      </Text>
+      <AnimatedPressable style={styles.emptyStateButton} onPress={handleAddNew}>
+        <Ionicons name="add-circle-outline" size={20} color={palette.onAccent} />
+        <Text style={styles.emptyStateButtonText}>Create Your First Rule</Text>
+      </AnimatedPressable>
+    </AnimatedEntrance>
+  );
+
+  return (
+    <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
+      {/* Header */}
+      <View style={styles.header}>
+        <TouchableOpacity onPress={() => router.back()} style={styles.headerIconBtn} hitSlop={8}>
+          <Ionicons name="arrow-back" size={20} color={palette.textPrimary} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>Automation</Text>
+        <AnimatedPressable onPress={handleAddNew} style={styles.addBtn} hitSlop={8}>
+          <Ionicons name="add" size={22} color={palette.onAccent} />
+        </AnimatedPressable>
+      </View>
+
+      {loading ? (
+        <View style={styles.loadingContainer}>
+          <ActivityIndicator size="large" color={palette.accent} />
+          <Text style={styles.loadingText}>Loading rules...</Text>
+        </View>
+      ) : (
+        <FlatList
+          data={recurringExpenses}
+          renderItem={renderExpenseItem}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          showsVerticalScrollIndicator={false}
+          ListHeaderComponent={
+            <>
+              {/* Summary Hero Card */}
+              {recurringExpenses.length > 0 && (
+                <AnimatedEntrance index={0} style={styles.summaryCard}>
+                  <View style={styles.summaryCol}>
+                    <Text style={styles.summaryLabel}>Active rules</Text>
+                    <Text style={styles.summaryValue}>{summary.activeCount}</Text>
+                    {summary.pausedCount > 0 && (
+                      <Text style={styles.summaryMeta}>{summary.pausedCount} paused</Text>
+                    )}
+                  </View>
+                  <View style={[styles.summaryDivider, { backgroundColor: palette.separator }]} />
+                  <View style={[styles.summaryCol, { alignItems: 'flex-end' }]}>
+                    <Text style={styles.summaryLabel}>Scheduled total</Text>
+                    <Text style={[styles.summaryValue, { color: palette.accent }]}>
+                      ₹{summary.activeTotal.toLocaleString('en-IN', { maximumFractionDigits: 0 })}
+                    </Text>
+                    <Text style={styles.summaryMeta}>across active rules</Text>
+                  </View>
+                </AnimatedEntrance>
+              )}
+
+              {/* Subtle Info Banner */}
+              <View style={styles.infoBanner}>
+                <Ionicons name="sparkles-outline" size={16} color={palette.accent} />
+                <Text style={styles.infoBannerText}>
+                  Due expenses are logged automatically when you open Spendify.
+                </Text>
+              </View>
+            </>
+          }
+          refreshControl={
+            <RefreshControl
+              refreshing={refreshing}
+              onRefresh={onRefresh}
+              tintColor={palette.accent}
+              colors={[palette.accent]}
+              progressBackgroundColor={palette.surface}
+            />
+          }
+          ListEmptyComponent={renderEmptyState}
+        />
+      )}
+
+      <RecurringExpenseModal
+        visible={modalVisible}
+        recurringExpense={selectedExpense}
+        onClose={() => {
+          setModalVisible(false);
+          setSelectedExpense(null);
+        }}
+        onSave={handleSave}
+        onDelete={handleDelete}
+        userID={userID}
+      />
+    </SafeAreaView>
+  );
 }
 
-const styles = StyleSheet.create({
-    container: {
-        flex: 1,
-        backgroundColor: '#171223',
-    },
-    loadingContainer: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-    },
-    loadingText: {
-        color: '#FFFFFF',
-        marginTop: 10,
-        fontSize: 16,
-    },
-    header: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        paddingHorizontal: 20,
-        borderBottomWidth: 1,
-        borderBottomColor: '#444',
-    },
-    backButton: {
-        padding: 5,
-    },
-    headerTitle: {
-        fontSize: 20,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        flex: 1,
-        textAlign: 'center',
-    },
-    addButton: {
-        padding: 5,
-    },
-    infoBanner: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#2C2C2E',
-        paddingHorizontal: 15,
-        paddingVertical: 12,
-        marginHorizontal: 15,
-        marginTop: 15,
-        borderRadius: 10,
-        gap: 10,
-    },
-    infoBannerText: {
-        color: '#E0E0E0',
-        fontSize: 13,
-        flex: 1,
-    },
-    listContent: {
-        padding: 15,
-        flexGrow: 1,
-    },
-    expenseCard: {
-        backgroundColor: '#2C2C2E',
-        borderRadius: 15,
-        padding: 15,
-        marginBottom: 15,
-        borderWidth: 1,
-        borderColor: '#444',
-    },
-    inactiveCard: {
-        opacity: 0.6,
-        borderColor: '#666',
-    },
-    cardHeader: {
-        flexDirection: 'row',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        marginBottom: 12,
-    },
-    cardHeaderLeft: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 10,
-    },
-    expenseAmount: {
-        fontSize: 24,
-        fontWeight: 'bold',
-        color: '#A9FDD8',
-    },
-    inactiveBadge: {
-        backgroundColor: '#FF9800',
-        paddingHorizontal: 8,
-        paddingVertical: 3,
-        borderRadius: 5,
-    },
-    inactiveBadgeText: {
-        color: '#FFFFFF',
-        fontSize: 11,
-        fontWeight: 'bold',
-    },
-    toggleButton: {
-        padding: 5,
-    },
-    cardBody: {
-        gap: 8,
-    },
-    detailRow: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        gap: 8,
-    },
-    detailText: {
-        color: '#E0E0E0',
-        fontSize: 14,
-        flex: 1,
-    },
-    overdueText: {
-        color: '#FF6B6B',
-        fontWeight: 'bold',
-    },
-    emptyState: {
-        flex: 1,
-        justifyContent: 'center',
-        alignItems: 'center',
-        paddingHorizontal: 40,
-        paddingVertical: 60,
-    },
-    emptyStateTitle: {
-        fontSize: 22,
-        fontWeight: 'bold',
-        color: '#FFFFFF',
-        marginTop: 20,
-        marginBottom: 10,
-    },
-    emptyStateText: {
-        fontSize: 15,
-        color: '#B0B0B0',
-        textAlign: 'center',
-        marginBottom: 30,
-        lineHeight: 22,
-    },
-    emptyStateButton: {
-        flexDirection: 'row',
-        alignItems: 'center',
-        backgroundColor: '#4ECDC4',
-        paddingHorizontal: 25,
-        paddingVertical: 12,
-        borderRadius: 25,
-        gap: 8,
-    },
-    emptyStateButtonText: {
-        color: '#FFFFFF',
-        fontSize: 16,
-        fontWeight: 'bold',
-    },
-});
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: palette.bg,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: palette.separator,
+  },
+  headerIconBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.separator,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerTitle: {
+    fontSize: 19,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+    letterSpacing: -0.3,
+  },
+  addBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: palette.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  loadingContainer: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    gap: 10,
+  },
+  loadingText: {
+    color: palette.textSecondary,
+    fontSize: 14,
+    fontFamily: 'InterSemiBold',
+  },
+  listContent: {
+    padding: 18,
+    paddingBottom: 32,
+    flexGrow: 1,
+  },
+  summaryCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: palette.surface,
+    borderRadius: 20,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: palette.separator,
+    marginBottom: 12,
+  },
+  summaryCol: {
+    flex: 1,
+  },
+  summaryDivider: {
+    width: 1,
+    height: 44,
+    marginHorizontal: 16,
+  },
+  summaryLabel: {
+    fontSize: 12,
+    fontFamily: 'InterSemiBold',
+    color: palette.textSecondary,
+    marginBottom: 4,
+  },
+  summaryValue: {
+    fontSize: 24,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+    fontVariant: ['tabular-nums'],
+    letterSpacing: -0.5,
+  },
+  summaryMeta: {
+    fontSize: 11.5,
+    fontFamily: 'InterRegular',
+    color: palette.textMuted,
+    marginTop: 2,
+  },
+  infoBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: palette.accentSoft,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+    marginBottom: 14,
+    gap: 9,
+  },
+  infoBannerText: {
+    color: palette.textPrimary,
+    fontSize: 12.5,
+    fontFamily: 'InterSemiBold',
+    flex: 1,
+    lineHeight: 18,
+  },
+  expenseCard: {
+    backgroundColor: palette.surface,
+    borderRadius: 18,
+    padding: 15,
+    marginBottom: 12,
+    borderWidth: 1,
+    borderColor: palette.separator,
+  },
+  inactiveCard: {
+    opacity: 0.72,
+  },
+  cardHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    gap: 12,
+  },
+  cardHeaderLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flex: 1,
+    gap: 12,
+  },
+  iconBadge: {
+    width: 40,
+    height: 40,
+    borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  titleBlock: {
+    flex: 1,
+  },
+  cardTitle: {
+    fontSize: 15.5,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+  },
+  cardSubtitle: {
+    fontSize: 12.5,
+    fontFamily: 'InterRegular',
+    color: palette.textSecondary,
+    marginTop: 2,
+  },
+  cardHeaderRight: {
+    alignItems: 'flex-end',
+  },
+  expenseAmount: {
+    fontSize: 17,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 12,
+    paddingTop: 11,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  badgesRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+    flex: 1,
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 9,
+    paddingVertical: 4,
+    borderRadius: 999,
+  },
+  statusPillText: {
+    fontSize: 11.5,
+    fontFamily: 'InterSemiBold',
+  },
+  toggleChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 999,
+  },
+  toggleChipText: {
+    fontSize: 12,
+    fontFamily: 'InterBold',
+  },
+  emptyState: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: 32,
+    paddingVertical: 60,
+  },
+  emptyIconCircle: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  emptyStateTitle: {
+    fontSize: 20,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+    marginBottom: 8,
+  },
+  emptyStateText: {
+    fontSize: 14,
+    fontFamily: 'InterRegular',
+    color: palette.textSecondary,
+    textAlign: 'center',
+    marginBottom: 24,
+    lineHeight: 21,
+  },
+  emptyStateButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: palette.accent,
+    paddingHorizontal: 22,
+    paddingVertical: 13,
+    borderRadius: 999,
+    gap: 8,
+  },
+  emptyStateButtonText: {
+    color: palette.onAccent,
+    fontSize: 15,
+    fontFamily: 'InterBold',
+  },
+}));

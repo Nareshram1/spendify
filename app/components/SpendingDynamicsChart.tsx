@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState, useEffect } from 'react';
 import { View, Text, StyleSheet, Dimensions, TouchableOpacity } from 'react-native';
 import Svg, { Rect, Line, G, Text as SvgText } from 'react-native-svg';
@@ -24,6 +25,9 @@ const formatFull = (value: number): string =>
   `₹${value.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 
 const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, period }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
 
   // Default highlight to selected day or peak bucket
@@ -134,13 +138,13 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
                   y1={y}
                   x2={chartWidth - rightPad}
                   y2={y}
-                  stroke="#2C2543"
+                  stroke={stylePalette.separator}
                   strokeWidth={1}
                 />
                 <SvgText
                   x={leftPad - 6}
                   y={y + 4}
-                  fill="#8D87A8"
+                  fill={stylePalette.textSecondary}
                   fontSize={10}
                   textAnchor="end"
                 >
@@ -172,10 +176,10 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
             const y = topPad + plotHeight - barHeight;
             const isActive = activeIndex === index;
             const barColor = isActive
-              ? '#FEAE65'
+              ? stylePalette.primary
               : point.isSelected
-              ? '#8B7CFF'
-              : '#64C2A6';
+              ? stylePalette.primary
+              : stylePalette.textMuted;
 
             return (
               <G key={`${point.label}-${index}`}>
@@ -186,7 +190,7 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
                   width={barWidth}
                   height={plotHeight}
                   rx={5}
-                  fill="#1F1930"
+                  fill={stylePalette.surfaceElevated}
                 />
                 {/* Actual Value Bar */}
                 {barHeight > 0 && (
@@ -204,7 +208,7 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
                 <SvgText
                   x={x + barWidth / 2}
                   y={chartHeight - 8}
-                  fill={isActive ? '#FFFFFF' : '#9E99B8'}
+                  fill={isActive ? stylePalette.textPrimary : stylePalette.textSecondary}
                   fontSize={points.length > 8 ? 10 : 11}
                   fontWeight={isActive ? 'bold' : 'normal'}
                   textAnchor="middle"
@@ -243,7 +247,7 @@ const SpendingDynamicsChart: React.FC<SpendingDynamicsChartProps> = ({ points, p
 
 export default SpendingDynamicsChart;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   container: {
     width: '100%',
     alignItems: 'center',
@@ -256,27 +260,30 @@ const styles = StyleSheet.create({
   },
   metricCard: {
     flex: 1,
-    backgroundColor: '#211B33',
+    backgroundColor: palette.surface,
     borderRadius: 12,
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: 10,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   metricLabel: {
-    color: '#8D87A8',
+    color: palette.textMuted,
     fontSize: 10,
     fontFamily: 'InterSemiBold',
-    letterSpacing: 0.8,
+    letterSpacing: 0.7,
   },
   metricValue: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 15,
     fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
     marginTop: 3,
   },
   metricSub: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 11,
-    fontFamily: 'InterSemiBold',
+    fontFamily: 'InterRegular',
     marginTop: 2,
   },
   inspectorPill: {
@@ -284,21 +291,24 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     width: '100%',
-    backgroundColor: '#28213D',
+    backgroundColor: palette.surface,
     paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 10,
+    paddingVertical: 10,
+    borderRadius: 12,
     marginBottom: 8,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   inspectorLabel: {
-    color: '#C8BFFF',
+    color: palette.textSecondary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
   inspectorAmount: {
-    color: '#FEAE65',
+    color: palette.textPrimary,
     fontSize: 15,
     fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
   },
   svgWrapper: {
     position: 'relative',
@@ -311,9 +321,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
   },
   hintText: {
-    color: '#7E7899',
+    color: palette.textMuted,
     fontSize: 11,
-    fontFamily: 'InterSemiBold',
+    fontFamily: 'InterRegular',
     marginTop: 4,
   },
-});
+}));

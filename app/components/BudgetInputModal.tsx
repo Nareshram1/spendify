@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState, useEffect } from 'react';
 import {
   Modal,
@@ -37,6 +38,9 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
   upcomingItems = [],
   categories = [],
 }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
   const [newBudget, setNewBudget] = useState<string>('');
   const [billsExpanded, setBillsExpanded] = useState<boolean>(false);
 
@@ -153,7 +157,7 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
                       styles.barSpent,
                       {
                         width: `${spentPct}%`,
-                        backgroundColor: isCurrentlyOver ? '#FF6B6B' : '#0ac7b8',
+                        backgroundColor: isCurrentlyOver ? stylePalette.danger : stylePalette.primary,
                       },
                     ]}
                   />
@@ -265,7 +269,7 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
                   activeOpacity={0.75}
                 >
                   <View style={styles.upcomingHeaderLeft}>
-                    <MaterialIcons name="autorenew" size={16} color="#0ac7b8" />
+                    <MaterialIcons name="autorenew" size={16} color={stylePalette.textPrimary} />
                     <Text style={styles.upcomingHeaderTitle}>
                       Upcoming Bills ({upcomingItems.length}) · {formatCurrency(upcomingRecurring)}
                     </Text>
@@ -273,7 +277,7 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
                   <Ionicons
                     name={billsExpanded ? 'chevron-up' : 'chevron-down'}
                     size={18}
-                    color="#A7A2C2"
+                    color={stylePalette.textSecondary}
                   />
                 </TouchableOpacity>
 
@@ -311,7 +315,7 @@ const BudgetInputModal: React.FC<BudgetModalProps> = ({
 
 export default BudgetInputModal;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   modalOverlay: {
     flex: 1,
     justifyContent: 'center',
@@ -321,11 +325,11 @@ const styles = StyleSheet.create({
   modalContainer: {
     width: '90%',
     maxHeight: '88%',
-    backgroundColor: '#1E1930',
+    backgroundColor: palette.surface,
     borderRadius: 22,
     padding: 18,
     borderWidth: 1,
-    borderColor: '#312A4A',
+    borderColor: palette.separator,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 8 },
     shadowOpacity: 0.35,
@@ -347,23 +351,23 @@ const styles = StyleSheet.create({
   modalTitle: {
     fontSize: 20,
     fontFamily: 'InterBold',
-    color: '#FFFFFF',
+    color: palette.textPrimary,
   },
   modalSubtitle: {
     fontSize: 12,
-    color: '#9E99B8',
+    color: palette.textSecondary,
     marginTop: 2,
   },
   closeIconBtn: {
     width: 32,
     height: 32,
     borderRadius: 16,
-    backgroundColor: '#2B2442',
+    backgroundColor: palette.surface,
     justifyContent: 'center',
     alignItems: 'center',
   },
   heroCard: {
-    backgroundColor: '#26203B',
+    backgroundColor: palette.surface,
     borderRadius: 16,
     padding: 14,
     gap: 12,
@@ -376,7 +380,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   heroLabel: {
-    color: '#9E99B8',
+    color: palette.textSecondary,
     fontSize: 10,
     fontFamily: 'InterSemiBold',
     letterSpacing: 0.8,
@@ -391,20 +395,20 @@ const styles = StyleSheet.create({
     fontFamily: 'InterSemiBold',
   },
   pctBadge: {
-    backgroundColor: '#332C4D',
+    backgroundColor: palette.surfaceElevated,
     paddingHorizontal: 10,
     paddingVertical: 4,
     borderRadius: 12,
   },
   pctBadgeText: {
-    color: '#D5D0ED',
+    color: palette.textSecondary,
     fontSize: 11,
     fontFamily: 'InterSemiBold',
   },
   barTrack: {
     height: 8,
     borderRadius: 4,
-    backgroundColor: '#171223',
+    backgroundColor: palette.bg,
     flexDirection: 'row',
     overflow: 'hidden',
   },
@@ -421,19 +425,19 @@ const styles = StyleSheet.create({
   },
   statPill: {
     flex: 1,
-    backgroundColor: '#1B162B',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 10,
     paddingVertical: 8,
     paddingHorizontal: 8,
   },
   statLabel: {
-    color: '#8D87A8',
+    color: palette.textMuted,
     fontSize: 9,
     fontFamily: 'InterSemiBold',
     letterSpacing: 0.6,
   },
   statVal: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterBold',
     marginTop: 3,
@@ -445,7 +449,7 @@ const styles = StyleSheet.create({
     color: '#FF6B6B',
   },
   underText: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
   },
   recurringHintRow: {
     flexDirection: 'row',
@@ -453,7 +457,7 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   recurringHintText: {
-    color: '#B8B2D4',
+    color: palette.textSecondary,
     fontSize: 11,
     flex: 1,
   },
@@ -463,27 +467,27 @@ const styles = StyleSheet.create({
   sectionHeader: {
     fontSize: 13,
     fontFamily: 'InterBold',
-    color: '#D5D0ED',
+    color: palette.textSecondary,
   },
   inputRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#171223',
+    backgroundColor: palette.bg,
     borderRadius: 12,
     borderWidth: 1,
-    borderColor: '#3A3256',
+    borderColor: palette.separator,
     paddingHorizontal: 14,
     height: 48,
   },
   currencyPrefix: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
     fontSize: 18,
     fontFamily: 'InterBold',
     marginRight: 8,
   },
   budgetInput: {
     flex: 1,
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 17,
     fontFamily: 'InterBold',
   },
@@ -493,13 +497,13 @@ const styles = StyleSheet.create({
   },
   quickChip: {
     flex: 1,
-    backgroundColor: '#2B2442',
+    backgroundColor: palette.surface,
     paddingVertical: 8,
     borderRadius: 10,
     alignItems: 'center',
   },
   quickChipText: {
-    color: '#C8BFFF',
+    color: palette.textPrimary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
   },
@@ -516,23 +520,23 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   saveButton: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
   },
   cancelButton: {
-    backgroundColor: '#2B2442',
+    backgroundColor: palette.surface,
   },
   saveButtonText: {
-    color: '#171223',
+    color: palette.onPrimary,
     fontSize: 15,
     fontFamily: 'InterBold',
   },
   cancelButtonText: {
-    color: '#D5D0ED',
+    color: palette.textSecondary,
     fontSize: 15,
     fontFamily: 'InterSemiBold',
   },
   upcomingSection: {
-    backgroundColor: '#26203B',
+    backgroundColor: palette.surface,
     borderRadius: 14,
     overflow: 'hidden',
     borderWidth: 1,
@@ -552,7 +556,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   upcomingHeaderTitle: {
-    color: '#EAE6FF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
@@ -565,7 +569,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    backgroundColor: '#1B162B',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 10,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -575,18 +579,18 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   upcomingItemTitle: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
   upcomingItemDate: {
-    color: '#8D87A8',
+    color: palette.textMuted,
     fontSize: 11,
     marginTop: 2,
   },
   upcomingItemAmount: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterBold',
   },
-});
+}));

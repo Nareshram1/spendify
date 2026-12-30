@@ -6,12 +6,13 @@
 import { RecurringExpense, ProcessingResult, UpcomingRecurringItem, UpcomingRecurringSummary } from './recurringExpenseTypes';
 import { getActiveRecurringExpenses, updateRecurringExpense } from './recurringExpenseDB';
 import { ExpenseService } from './database';
+import { expenseDateKey, expensePeriodRange } from './expenseDates';
 
 /**
  * Per-user processing lock — prevents double-firing when both index.tsx and
  * automation/index.tsx call processRecurringExpenses concurrently on startup.
  */
-const _processingLock = new Set<string>();
+const _processingJobs = new Map<string, Promise<ProcessingResult>>();
 
 /**
  * Calculate the next due date for a recurring expense
@@ -22,21 +23,30 @@ export const calculateNextDueDate = (
 ): Date => {
     const nextDate = new Date(lastDate);
 
+    const addDays = (days: number) => nextDate.setUTCDate(nextDate.getUTCDate() + days);
+    const addMonths = (months: number) => {
+        const anchorDay = Number(expenseDateKey(expense.start_date).slice(8, 10));
+        nextDate.setUTCDate(1);
+        nextDate.setUTCMonth(nextDate.getUTCMonth() + months);
+        const lastDay = new Date(Date.UTC(nextDate.getUTCFullYear(), nextDate.getUTCMonth() + 1, 0)).getUTCDate();
+        nextDate.setUTCDate(Math.min(anchorDay, lastDay));
+    };
+
     switch (expense.recurrence_interval) {
         case 'daily':
-            nextDate.setDate(nextDate.getDate() + 1);
+            addDays(1);
             break;
 
         case 'weekly':
-            nextDate.setDate(nextDate.getDate() + 7);
+            addDays(7);
             break;
 
         case 'monthly':
-            nextDate.setMonth(nextDate.getMonth() + 1);
+            addMonths(1);
             break;
 
         case 'yearly':
-            nextDate.setFullYear(nextDate.getFullYear() + 1);
+            addMonths(12);
             break;
 
         case 'custom':
@@ -44,16 +54,16 @@ export const calculateNextDueDate = (
                 const value = expense.custom_interval_value;
                 switch (expense.custom_interval_unit) {
                     case 'days':
-                        nextDate.setDate(nextDate.getDate() + value);
+                        addDays(value);
                         break;
                     case 'weeks':
-                        nextDate.setDate(nextDate.getDate() + (value * 7));
+                        addDays(value * 7);
                         break;
                     case 'months':
-                        nextDate.setMonth(nextDate.getMonth() + value);
+                        addMonths(value);
                         break;
                     case 'years':
-                        nextDate.setFullYear(nextDate.getFullYear() + value);
+                        addMonths(value * 12);
                         break;
                 }
             }
@@ -73,25 +83,15 @@ export const shouldCreateExpense = (
 ): boolean => {
     if (!expense.is_active) return false;
 
-    if (expense.end_condition === 'on_date' && expense.end_date) {
-        if (currentDate > new Date(expense.end_date)) return false;
-    }
-
     if (expense.end_condition === 'after_occurrences' && expense.occurrence_count) {
         if (expense.occurrences_created >= expense.occurrence_count) return false;
     }
 
-    const nextDueDate = expense.next_due_date
-        ? new Date(expense.next_due_date)
-        : new Date(expense.start_date);
-
-    const todayStart = new Date(currentDate);
-    todayStart.setHours(0, 0, 0, 0);
-
-    const dueStart = new Date(nextDueDate);
-    dueStart.setHours(0, 0, 0, 0);
-
-    return dueStart <= todayStart;
+    const due = expenseDateKey(expense.next_due_date || expense.start_date);
+    if (expense.end_condition === 'on_date' && expense.end_date && due > expenseDateKey(expense.end_date)) {
+        return false;
+    }
+    return due <= expenseDateKey(currentDate);
 };
 
 /**
@@ -106,7 +106,7 @@ export const shouldCreateExpense = (
  *   4. Each expense is only created for dates strictly in the past or today;
  *      future dates are skipped immediately.
  */
-export const processRecurringExpenses = async (
+const processRecurringExpensesInternal = async (
     userId: string
 ): Promise<ProcessingResult> => {
     const result: ProcessingResult = {
@@ -114,13 +114,6 @@ export const processRecurringExpenses = async (
         expensesCreated: 0,
         errors: [],
     };
-
-    // --- Lock guard ---
-    if (_processingLock.has(userId)) {
-        console.log(`[Recurring] Skipping — already processing for user ${userId}`);
-        return result;
-    }
-    _processingLock.add(userId);
 
     try {
         const recurringExpenses = await getActiveRecurringExpenses(userId);
@@ -165,16 +158,20 @@ export const processRecurringExpenses = async (
                     result.errors.push(`Skipped recurring ID ${expense.id}: no category set`);
                     continue;
                 }
-                const MAX_ITERATIONS = 60; // Safety cap: at most 60 missed periods per run
+                const maxIterations = 60;
                 let iterations = 0;
-
-                while (shouldCreateExpense(expense, currentDate) && iterations < MAX_ITERATIONS) {
+                while (shouldCreateExpense(expense, currentDate) && iterations < maxIterations) {
                     iterations++;
 
                     // Determine the date for this expense instance
                     const expenseDateObj = expense.next_due_date
                         ? new Date(expense.next_due_date)
                         : new Date(expense.start_date);
+                    const nextDueDate = calculateNextDueDate(expenseDateObj, expense);
+                    if (!Number.isFinite(nextDueDate.getTime()) || nextDueDate <= expenseDateObj) {
+                        result.errors.push(`Invalid recurrence interval for recurring ID: ${expense.id}`);
+                        break;
+                    }
 
                     // Create the actual expense record
                     const created = await ExpenseService.createExpense({
@@ -183,6 +180,7 @@ export const processRecurringExpenses = async (
                         category_id: expense.category_id,
                         expense_method: 'upi',
                         expense_date: expenseDateObj.toISOString(),
+                        description: expense.description?.trim() || undefined,
                     });
 
                     if (!created) {
@@ -193,7 +191,6 @@ export const processRecurringExpenses = async (
                     result.expensesCreated++;
 
                     // Advance the local copy's state
-                    const nextDueDate = calculateNextDueDate(expenseDateObj, expense);
                     const newOccurrencesCreated = expense.occurrences_created + 1;
 
                     expense = {
@@ -213,8 +210,8 @@ export const processRecurringExpenses = async (
                     }
                 }
 
-                if (iterations >= MAX_ITERATIONS) {
-                    result.errors.push(`Safety limit reached for recurring ID: ${expense.id}`);
+                if (iterations === maxIterations && shouldCreateExpense(expense, currentDate)) {
+                    result.errors.push(`Processing limit reached for recurring ID: ${expense.id}`);
                 }
 
                 // Persist the final local state to DB in a single write
@@ -248,9 +245,18 @@ export const processRecurringExpenses = async (
             expensesCreated: 0,
             errors: [error instanceof Error ? error.message : 'Unknown error'],
         };
-    } finally {
-        _processingLock.delete(userId);
     }
+};
+
+// Concurrent callers wait for the same processing pass before reading totals.
+export const processRecurringExpenses = (userId: string): Promise<ProcessingResult> => {
+    const existing = _processingJobs.get(userId);
+    if (existing) return existing;
+    const job = processRecurringExpensesInternal(userId).finally(() => {
+        _processingJobs.delete(userId);
+    });
+    _processingJobs.set(userId, job);
+    return job;
 };
 
 /**
@@ -346,40 +352,24 @@ export const getUpcomingRecurringExpensesForMonth = async (
         const recurringExpenses = await getActiveRecurringExpenses(userId);
         const items: UpcomingRecurringItem[] = [];
 
-        // Reference point: occurrences must be strictly after the current day (relative to referenceDate)
-        const todayEnd = new Date(referenceDate);
-        todayEnd.setHours(23, 59, 59, 999);
-
-        const year = referenceDate.getFullYear();
-        const month = referenceDate.getMonth();
-        // End of the target month: last day of month at 23:59:59.999
-        const endOfMonth = new Date(year, month + 1, 0, 23, 59, 59, 999);
-
-        // If today is past the end of the month, no upcoming expenses for this month
-        if (todayEnd > endOfMonth) {
-            return { totalUpcoming: 0, items: [] };
-        }
+        // Upcoming bills start after today and end on the final day of this month.
+        const today = expenseDateKey(referenceDate);
+        const endOfMonth = expensePeriodRange(today, 'month').end;
 
         for (const expense of recurringExpenses) {
             if (!expense.is_active) continue;
 
-            let nextDate = expense.next_due_date
-                ? new Date(expense.next_due_date)
-                : new Date(expense.start_date);
+            let nextDate = new Date(expenseDateKey(expense.next_due_date || expense.start_date) + 'T00:00:00.000Z');
 
             let occurrencesCount = expense.occurrences_created || 0;
             const maxOccurrences = expense.occurrence_count;
-            const endDate = expense.end_date ? new Date(expense.end_date) : null;
+            const endDate = expense.end_date ? expenseDateKey(expense.end_date) : null;
 
-            // Safety cap: at most 60 projections per recurring expense
-            const MAX_PROJECTIONS = 60;
-            let count = 0;
-
-            while (nextDate <= endOfMonth && count < MAX_PROJECTIONS) {
-                count++;
+            while (Number.isFinite(nextDate.getTime()) && nextDate.toISOString().slice(0, 10) <= endOfMonth) {
+                const dueDay = nextDate.toISOString().slice(0, 10);
 
                 // Check end condition
-                if (expense.end_condition === 'on_date' && endDate && nextDate > endDate) {
+                if (expense.end_condition === 'on_date' && endDate && dueDay > endDate) {
                     break;
                 }
                 if (
@@ -391,7 +381,7 @@ export const getUpcomingRecurringExpensesForMonth = async (
                 }
 
                 // If this occurrence is strictly in the future (after today) and within this month
-                if (nextDate > todayEnd && nextDate <= endOfMonth) {
+                if (dueDay > today) {
                     items.push({
                         id: expense.id,
                         description: expense.description || 'Recurring Expense',
@@ -399,11 +389,13 @@ export const getUpcomingRecurringExpensesForMonth = async (
                         category_id: expense.category_id,
                         dueDate: nextDate.toISOString(),
                     });
-                    occurrencesCount++;
                 }
+                occurrencesCount++;
 
                 // Advance to next due date
-                nextDate = calculateNextDueDate(nextDate, expense);
+                const following = calculateNextDueDate(nextDate, expense);
+                if (following.getTime() <= nextDate.getTime()) break;
+                nextDate = following;
             }
         }
 

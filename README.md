@@ -13,6 +13,7 @@ Download the latest version at [Fuck playstore](https://fuck-playstore.vercel.ap
 - View total monthly expenses
 - Add new expenses with ease
 - Visual insights with pie charts
+- Android home-screen widget for quick expense entry
 
 ## Installation
 
@@ -38,6 +39,18 @@ Download the latest version at [Fuck playstore](https://fuck-playstore.vercel.ap
 1. Open the app and log in.
 2. Navigate to the "Add Expense" section to add a new expense.
 3. View your total and category-wise expenses in the "Insights" section.
+
+### Android widgets
+
+Build and install a native Android development or release build after adding the widget. Expo Go cannot load the native widget. For a local build, run `npx expo run:android` from the project root with the Android build tools installed. The Expo config plugin generates the widget files during prebuild.
+
+Sign in and create at least one category in Spendify, then long-press the Android home screen and open **Widgets**. Add any of these widgets
+
+- **Spendify Expense Keypad** lets you enter an amount, cycle through categories and save directly on the home screen. Entries use today's date and UPI as the payment method.
+- **Spendify Spent Today** shows the daily total.
+- **Spendify Budget Remaining** shows the remaining monthly budget.
+
+Keypad entries are stored on the device and transferred to Spendify's expense queue when the app next opens or resumes. Summary widgets refresh when Spendify opens or expense data changes. Open Spendify to refresh stale totals after a date change.
 
 ## Contributing
 

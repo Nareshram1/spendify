@@ -1,13 +1,15 @@
-import React, { useState, useEffect } from 'react';
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Modal,
   View,
   Text,
   StyleSheet,
   TouchableOpacity,
-  Dimensions,
+  Animated,
+  Easing,
+  Pressable,
 } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 
 interface AppTutorialModalProps {
@@ -15,230 +17,188 @@ interface AppTutorialModalProps {
   onClose: () => void;
 }
 
-interface SpotlightStep {
+interface TutorialStep {
   id: string;
   title: string;
   description: string;
+  tip: string;
   icon: keyof typeof Ionicons.glyphMap;
-  accent: string;
-  // Spotlight box position relative to screen
-  spotlight: {
-    top?: number;
-    bottom?: number;
-    left?: number;
-    right?: number;
-    width: number;
-    height: number;
-    borderRadius: number;
-  };
-  tooltipPosition: 'below' | 'above' | 'center';
 }
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
+const STEPS: TutorialStep[] = [
+  {
+    id: 'add-expense',
+    title: 'Log expenses in seconds',
+    description:
+      'Tap Add expense at the bottom to record spending, pick UPI or Cash, and add optional notes.',
+    tip: 'Tip: Type 120+80 in the amount field to see the total live.',
+    icon: 'add-circle-outline',
+  },
+  {
+    id: 'categories',
+    title: 'Customize your categories',
+    description:
+      'Single-tap a category to select it, double-tap to rename or delete, and long-press to drag and reorder.',
+    tip: 'Tip: Tap + New Category inside the sheet anytime.',
+    icon: 'pricetags-outline',
+  },
+  {
+    id: 'swipe',
+    title: 'Swipe between 3 views',
+    description:
+      'Swipe right from Home for Lend & Borrow (with search & activity history). Swipe left for Insights & charts.',
+    tip: 'Tip: Tap any person in Lend & Borrow to view their timeline.',
+    icon: 'swap-horizontal-outline',
+  },
+  {
+    id: 'settings',
+    title: 'Budget, Automation & Sound',
+    description:
+      'Tap your budget card on Home to set a monthly limit. Open your avatar menu for recurring rules, theme, and sound settings.',
+    tip: 'Tip: Toggle Sound Effects off anytime in the Account menu.',
+    icon: 'options-outline',
+  },
+];
 
 const AppTutorialModal: React.FC<AppTutorialModalProps> = ({ visible, onClose }) => {
-  const insets = useSafeAreaInsets();
+  const { palette } = useStyleTheme();
+  const styles = getStyles(palette);
+
   const [stepIndex, setStepIndex] = useState(0);
+  const fadeAnim = useRef(new Animated.Value(1)).current;
+  const slideAnim = useRef(new Animated.Value(0)).current;
+  const directionRef = useRef(1);
 
   useEffect(() => {
     if (visible) {
+      directionRef.current = 1;
       setStepIndex(0);
     }
   }, [visible]);
 
-  const topOffset = insets.top;
-  const bottomOffset = insets.bottom;
+  useEffect(() => {
+    if (!visible) return;
+    fadeAnim.setValue(0);
+    slideAnim.setValue(18 * directionRef.current);
+    Animated.parallel([
+      Animated.timing(fadeAnim, {
+        toValue: 1,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 220,
+        easing: Easing.out(Easing.cubic),
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, [fadeAnim, slideAnim, stepIndex, visible]);
 
-  const steps: SpotlightStep[] = [
-    {
-      id: 'add-expense',
-      title: 'Log Expenses in Seconds',
-      description:
-        'Tap New Expense here anytime to log an amount, pick a payment method, and drag categories to reorder them.',
-      icon: 'add-circle-outline',
-      accent: '#0ac7b8',
-      spotlight: {
-        bottom: bottomOffset + 12,
-        left: 16,
-        width: SCREEN_WIDTH - 32,
-        height: 58,
-        borderRadius: 16,
-      },
-      tooltipPosition: 'above',
-    },
-    {
-      id: 'overview',
-      title: "Today's Overview & Budget",
-      description:
-        'See your daily spending, monthly budget progress, and projected balance. Tap any category card to edit or delete.',
-      icon: 'wallet-outline',
-      accent: '#FEAE65',
-      spotlight: {
-        top: topOffset + 76,
-        left: 16,
-        width: SCREEN_WIDTH - 32,
-        height: Math.min(260, SCREEN_HEIGHT * 0.34),
-        borderRadius: 20,
-      },
-      tooltipPosition: 'below',
-    },
-    {
-      id: 'swipe',
-      title: 'Swipe for Lent & Insights',
-      description:
-        'Swipe right for Lent & Borrowed tracking. Swipe left for Donut Category Breakdown, Spending Dynamics, and AI Insights.',
-      icon: 'swap-horizontal-outline',
-      accent: '#8B7CFF',
-      spotlight: {
-        top: SCREEN_HEIGHT * 0.42,
-        left: 12,
-        width: SCREEN_WIDTH - 24,
-        height: 90,
-        borderRadius: 20,
-      },
-      tooltipPosition: 'center',
-    },
-    {
-      id: 'profile',
-      title: 'Account, Automation & Tools',
-      description:
-        'Tap your profile avatar for Manage Account, recurring Automation, Advanced Tools (merge/move categories), and this tutorial.',
-      icon: 'person-circle-outline',
-      accent: '#64C2A6',
-      spotlight: {
-        top: topOffset + 8,
-        right: 14,
-        width: 52,
-        height: 52,
-        borderRadius: 26,
-      },
-      tooltipPosition: 'below',
-    },
-  ];
-
-  const current = steps[stepIndex];
-  const isLast = stepIndex === steps.length - 1;
-
-  // Compute tooltip vertical placement so it never overlaps the spotlight
-  const getTooltipStyle = () => {
-    if (current.tooltipPosition === 'above' && current.spotlight.bottom !== undefined) {
-      return {
-        bottom: current.spotlight.bottom + current.spotlight.height + 18,
-      };
-    }
-    if (current.tooltipPosition === 'below' && current.spotlight.top !== undefined) {
-      return {
-        top: current.spotlight.top + current.spotlight.height + 16,
-      };
-    }
-    return {
-      top: SCREEN_HEIGHT * 0.56,
-    };
+  const goToStep = (nextIndex: number) => {
+    const bounded = Math.max(0, Math.min(STEPS.length - 1, nextIndex));
+    directionRef.current = bounded >= stepIndex ? 1 : -1;
+    setStepIndex(bounded);
   };
+
+  const current = STEPS[stepIndex];
+  const isLast = stepIndex === STEPS.length - 1;
 
   return (
     <Modal
       visible={visible}
       animationType="fade"
-      transparent={true}
-      statusBarTranslucent={true}
+      transparent
+      statusBarTranslucent
       onRequestClose={onClose}
     >
-      <View style={styles.overlay} pointerEvents="box-none">
-        {/* Dimmed Backdrop */}
-        <View style={styles.backdrop} />
+      <View style={styles.overlay}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
 
-        {/* Glowing Spotlight Highlight over real UI */}
-        <View
-          pointerEvents="none"
-          style={[
-            styles.spotlightBox,
-            current.spotlight,
-            {
-              borderColor: current.accent,
-              backgroundColor: current.accent + '14',
-            },
-          ]}
-        />
-
-        {/* Swipe Indicator Arrows for Step 3 */}
-        {current.id === 'swipe' && (
-          <View
-            pointerEvents="none"
-            style={[styles.swipeHintRow, { top: (current.spotlight.top || 0) + 28 }]}
-          >
-            <View style={styles.swipeSide}>
-              <Ionicons name="chevron-back" size={22} color="#8B7CFF" />
-              <Text style={styles.swipeSideText}>Lent</Text>
-            </View>
-            <View style={styles.swipeSide}>
-              <Text style={styles.swipeSideText}>Insights</Text>
-              <Ionicons name="chevron-forward" size={22} color="#8B7CFF" />
-            </View>
-          </View>
-        )}
-
-        {/* Floating Tooltip Card */}
-        <View style={[styles.tooltipCard, getTooltipStyle(), { borderColor: current.accent + '55' }]}>
-          <View style={styles.cardHeader}>
-            <View style={styles.badgeRow}>
-              <View style={[styles.iconPill, { backgroundColor: current.accent + '22' }]}>
-                <Ionicons name={current.icon} size={18} color={current.accent} />
-              </View>
-              <Text style={styles.stepCounter}>
-                Step {stepIndex + 1} of {steps.length}
-              </Text>
-            </View>
-            <TouchableOpacity onPress={onClose} style={styles.skipBtn} hitSlop={10}>
+        <View style={styles.card}>
+          {/* Top Row */}
+          <View style={styles.headerRow}>
+            <Text style={styles.stepLabel}>
+              {stepIndex + 1} / {STEPS.length}
+            </Text>
+            <TouchableOpacity onPress={onClose} style={styles.skipBtn} hitSlop={8}>
               <Text style={styles.skipText}>Skip</Text>
             </TouchableOpacity>
           </View>
 
-          <Text style={styles.title}>{current.title}</Text>
-          <Text style={styles.description}>{current.description}</Text>
+          {/* Animated Step Content */}
+          <Animated.View
+            style={[
+              styles.content,
+              {
+                opacity: fadeAnim,
+                transform: [{ translateX: slideAnim }],
+              },
+            ]}
+          >
+            <View style={styles.iconCircle}>
+              <Ionicons name={current.icon} size={34} color={palette.accent} />
+            </View>
+            <Text style={styles.title}>{current.title}</Text>
+            <Text style={styles.description}>{current.description}</Text>
 
-          <View style={styles.footerRow}>
-            <View style={styles.dotsRow}>
-              {steps.map((s, idx) => (
+            <View style={styles.tipBox}>
+              <Ionicons name="bulb-outline" size={15} color={palette.accent} />
+              <Text style={styles.tipText}>{current.tip}</Text>
+            </View>
+          </Animated.View>
+
+          {/* Progress Dots */}
+          <View style={styles.dotsRow}>
+            {STEPS.map((s, idx) => {
+              const active = idx === stepIndex;
+              return (
                 <View
                   key={s.id}
                   style={[
                     styles.dot,
-                    idx === stepIndex
-                      ? { width: 18, backgroundColor: current.accent }
-                      : { width: 6, backgroundColor: '#3A3256' },
+                    active
+                      ? { width: 22, backgroundColor: palette.accent }
+                      : { width: 6, backgroundColor: palette.separator },
                   ]}
                 />
-              ))}
-            </View>
+              );
+            })}
+          </View>
 
-            <View style={styles.btnGroup}>
-              {stepIndex > 0 && (
-                <TouchableOpacity
-                  style={styles.backBtn}
-                  onPress={() => setStepIndex((prev) => prev - 1)}
-                >
-                  <Text style={styles.backBtnText}>Back</Text>
-                </TouchableOpacity>
-              )}
+          {/* Controls */}
+          <View style={styles.footerRow}>
+            {stepIndex > 0 ? (
               <TouchableOpacity
-                style={[styles.nextBtn, { backgroundColor: current.accent }]}
-                onPress={() => {
-                  if (isLast) {
-                    onClose();
-                  } else {
-                    setStepIndex((prev) => prev + 1);
-                  }
-                }}
+                style={styles.backBtn}
+                activeOpacity={0.75}
+                onPress={() => goToStep(stepIndex - 1)}
               >
-                <Text style={styles.nextBtnText}>{isLast ? 'Done' : 'Next'}</Text>
-                <Ionicons
-                  name={isLast ? 'checkmark' : 'arrow-forward'}
-                  size={15}
-                  color="#171223"
-                />
+                <Text style={styles.backBtnText}>Back</Text>
               </TouchableOpacity>
-            </View>
+            ) : (
+              <View style={{ flex: 1 }} />
+            )}
+
+            <TouchableOpacity
+              style={styles.nextBtn}
+              activeOpacity={0.8}
+              onPress={() => {
+                if (isLast) {
+                  onClose();
+                } else {
+                  goToStep(stepIndex + 1);
+                }
+              }}
+            >
+              <Text style={styles.nextBtnText}>{isLast ? 'Get Started' : 'Next'}</Text>
+              <Ionicons
+                name={isLast ? 'checkmark' : 'arrow-forward'}
+                size={16}
+                color={palette.onAccent}
+              />
+            </TouchableOpacity>
           </View>
         </View>
       </View>
@@ -248,142 +208,139 @@ const AppTutorialModal: React.FC<AppTutorialModalProps> = ({ visible, onClose })
 
 export default AppTutorialModal;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   overlay: {
     flex: 1,
+    backgroundColor: palette.surfaceOverlay,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 22,
   },
-  backdrop: {
-    ...StyleSheet.absoluteFillObject,
-    backgroundColor: 'rgba(12, 9, 20, 0.78)',
+  card: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: palette.surface,
+    borderRadius: 24,
+    padding: 22,
+    borderWidth: 1,
+    borderColor: palette.separator,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.22,
+    shadowRadius: 20,
+    elevation: 10,
   },
-  spotlightBox: {
-    position: 'absolute',
-    borderWidth: 2.5,
-  },
-  swipeHintRow: {
-    position: 'absolute',
-    left: 28,
-    right: 28,
+  headerRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    marginBottom: 18,
   },
-  swipeSide: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: 'rgba(139, 124, 255, 0.18)',
+  stepLabel: {
+    color: palette.textMuted,
+    fontSize: 12.5,
+    fontFamily: 'InterBold',
+    letterSpacing: 0.4,
+  },
+  skipBtn: {
     paddingHorizontal: 12,
-    paddingVertical: 6,
-    borderRadius: 14,
+    paddingVertical: 5,
+    borderRadius: 999,
+    backgroundColor: palette.surfaceElevated,
   },
-  swipeSideText: {
-    color: '#FFFFFF',
-    fontSize: 13,
+  skipText: {
+    color: palette.textSecondary,
+    fontSize: 12,
     fontFamily: 'InterSemiBold',
   },
-  tooltipCard: {
-    position: 'absolute',
-    left: 18,
-    right: 18,
-    backgroundColor: '#211B33',
-    borderRadius: 18,
-    padding: 16,
-    borderWidth: 1,
-    elevation: 12,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-  },
-  cardHeader: {
-    flexDirection: 'row',
+  content: {
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 10,
   },
-  badgeRow: {
+  iconCircle: {
+    width: 68,
+    height: 68,
+    borderRadius: 22,
+    backgroundColor: palette.accentSoft,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 18,
+  },
+  title: {
+    color: palette.textPrimary,
+    fontSize: 20,
+    fontFamily: 'InterBold',
+    textAlign: 'center',
+    letterSpacing: -0.3,
+    marginBottom: 8,
+  },
+  description: {
+    color: palette.textSecondary,
+    fontSize: 14,
+    fontFamily: 'InterRegular',
+    textAlign: 'center',
+    lineHeight: 21,
+    marginBottom: 16,
+  },
+  tipBox: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-  },
-  iconPill: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepCounter: {
-    color: '#A7A2C2',
-    fontSize: 12,
-    fontFamily: 'InterSemiBold',
-  },
-  skipBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 12,
-    backgroundColor: '#2B2342',
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    marginBottom: 18,
   },
-  skipText: {
-    color: '#C8BFFF',
-    fontSize: 12,
+  tipText: {
+    flex: 1,
+    color: palette.textPrimary,
+    fontSize: 12.5,
     fontFamily: 'InterSemiBold',
-  },
-  title: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontFamily: 'InterBold',
-    marginBottom: 6,
-  },
-  description: {
-    color: '#C2BDD9',
-    fontSize: 13.5,
-    fontFamily: 'InterRegular',
-    lineHeight: 20,
-    marginBottom: 14,
-  },
-  footerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
+    lineHeight: 17,
   },
   dotsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
+    marginBottom: 18,
   },
   dot: {
     height: 6,
-    borderRadius: 3,
+    borderRadius: 999,
   },
-  btnGroup: {
+  footerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
   },
   backBtn: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 10,
-    backgroundColor: '#2B2342',
+    flex: 1,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: palette.surfaceElevated,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   backBtnText: {
-    color: '#C8BFFF',
-    fontSize: 13,
+    color: palette.textPrimary,
+    fontSize: 14.5,
     fontFamily: 'InterSemiBold',
   },
   nextBtn: {
+    flex: 1.4,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: palette.accent,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    paddingHorizontal: 16,
-    paddingVertical: 8,
-    borderRadius: 10,
+    justifyContent: 'center',
+    gap: 6,
   },
   nextBtnText: {
-    color: '#171223',
-    fontSize: 13,
+    color: palette.onAccent,
+    fontSize: 14.5,
     fontFamily: 'InterBold',
   },
-});
+}));

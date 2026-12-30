@@ -1,6 +1,8 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useEffect, useState } from 'react';
 import { View, StyleSheet, Text, ScrollView, RefreshControl, TouchableOpacity, Modal, ActivityIndicator, Alert } from 'react-native';
 import { fetchUserExpenses } from '@/utils/database';
+import { addCalendarDays, expenseDateKey, expensePeriodRange, shiftExpenseDate } from '@/utils/expenseDates';
 import { supabase } from '@/utils/supabaseClient';
 import TopBar from '../components/TopBar';
 import DatePickerModal from '../components/DatePickerModal';
@@ -9,6 +11,8 @@ import { CategoryDetail } from '../components/CategoryBreakdownChart';
 import DateNavigation from '../components/DateNavigation';
 import CustomDate from '../components/CustomDates';
 import { Ionicons } from '@expo/vector-icons';
+import { useActiveDate } from '@/hooks/useActiveDate';
+import { useAppTheme } from '@/hooks/useAppTheme';
 interface AnalyticsPageProp {
   userID: string;
   refreshTrigger: boolean;
@@ -42,14 +46,22 @@ interface AIInsight {
 }
 
 const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
+  const { palette } = useAppTheme();
   const [selectOptions, setSelectOptions] = useState<string>('day');
   const [chartType, setChartType] = useState<'pie' | 'line'>('pie');
   const [data, setData] = useState<any>({});
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
-  const [selectedDate, setSelectedDate] = useState<string>(() => {
-    const istOffset = 5.5 * 60 * 60000;
-    return new Date(new Date().getTime() + istOffset).toISOString().split('T')[0].replaceAll('-', '/');
+  const {
+    selectedDate,
+    setSelectedDate,
+    jumpToToday,
+    isToday,
+  } = useActiveDate({
+    format: 'slash',
   });
   const [openModal, setOpenModal] = useState(false);
   const [isPieData, setIsPieData] = useState(false);
@@ -199,39 +211,7 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
 
   // Get date range based on current selection
   const getDateRangeForAPI = () => {
-    const currentDate = new Date(selectedDate.replace(/\//g, '-'));
-    let startDate: string;
-    let endDate: string;
-
-    switch (selectOptions) {
-      case 'day':
-        startDate = endDate = currentDate.toISOString().split('T')[0];
-        break;
-      case 'week':
-        const startOfWeek = new Date(currentDate);
-        startOfWeek.setDate(currentDate.getDate() - currentDate.getDay());
-        const endOfWeek = new Date(startOfWeek);
-        endOfWeek.setDate(startOfWeek.getDate() + 6);
-        startDate = startOfWeek.toISOString().split('T')[0];
-        endDate = endOfWeek.toISOString().split('T')[0];
-        break;
-      case 'month':
-        const startOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
-        const endOfMonth = new Date(currentDate.getFullYear(), currentDate.getMonth() + 1, 0);
-        startDate = startOfMonth.toISOString().split('T')[0];
-        endDate = endOfMonth.toISOString().split('T')[0];
-        break;
-      case 'year':
-        const startOfYear = new Date(currentDate.getFullYear(), 0, 1);
-        const endOfYear = new Date(currentDate.getFullYear(), 11, 31);
-        startDate = startOfYear.toISOString().split('T')[0];
-        endDate = endOfYear.toISOString().split('T')[0];
-        break;
-      default:
-        startDate = endDate = currentDate.toISOString().split('T')[0];
-    }
-
-    return { start: startDate, end: endDate };
+    return expensePeriodRange(selectedDate, selectOptions);
   };
 
   // Format AI insights into natural language
@@ -350,26 +330,25 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
     const groupedData: GroupedData = {};
 
     expenses.forEach((expense) => {
-      const expenseDate = new Date(expense.expense_date);
+      const day = String(expense.expense_date || '').split('T')[0];
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return;
       let key: string;
 
       switch (period) {
         case 'day':
-          key = expenseDate.toISOString().split('T')[0];
+          key = day;
           break;
         case 'week':
-          const startOfWeek = new Date(expenseDate);
-          startOfWeek.setDate(expenseDate.getDate() - expenseDate.getDay());
-          key = startOfWeek.toISOString().split('T')[0];
+          key = expensePeriodRange(day, 'week').start;
           break;
         case 'month':
-          key = `${expenseDate.getFullYear()}-${(expenseDate.getMonth() + 1).toString().padStart(2, '0')}`;
+          key = day.slice(0, 7);
           break;
         case 'year':
-          key = `${expenseDate.getFullYear()}`;
+          key = day.slice(0, 4);
           break;
         default:
-          key = expenseDate.toISOString().split('T')[0];
+          key = day;
       }
 
       const category = expense.category?.name || 'Uncategorized';
@@ -394,8 +373,8 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
 
     const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
     const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const selectedIso = selectedDate.replace(/\//g, '-');
-    const selectedDateObj = new Date(selectedIso);
+    const selectedIso = expenseDateKey(selectedDate);
+    const selectedDateObj = new Date(selectedIso + 'T00:00:00.000Z');
 
     const dynamicsData: { label: string; fullLabel: string; amount: number; isSelected?: boolean }[] = [];
 
@@ -433,23 +412,21 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
         });
       }
     } else if (period === 'week') {
-      const weekStart = new Date(selectedDateObj);
-      weekStart.setDate(selectedDateObj.getDate() - selectedDateObj.getDay());
+      const weekStart = expensePeriodRange(selectedIso, 'week').start;
       for (let i = 0; i < 7; i++) {
-        const d = new Date(weekStart);
-        d.setDate(weekStart.getDate() + i);
-        const iso = d.toISOString().split('T')[0];
+        const iso = addCalendarDays(weekStart, i);
+        const d = new Date(iso + 'T00:00:00.000Z');
         dynamicsData.push({
           label: DAY_NAMES[i],
-          fullLabel: `${DAY_NAMES[i]}, ${d.getDate()} ${MONTH_NAMES[d.getMonth()]}`,
+          fullLabel: `${DAY_NAMES[i]}, ${d.getUTCDate()} ${MONTH_NAMES[d.getUTCMonth()]}`,
           amount: dailyTotals[iso] || 0,
           isSelected: iso === selectedIso,
         });
       }
     } else if (period === 'month') {
-      const year = selectedDateObj.getFullYear();
-      const month = selectedDateObj.getMonth();
-      const daysInMonth = new Date(year, month + 1, 0).getDate();
+      const year = selectedDateObj.getUTCFullYear();
+      const month = selectedDateObj.getUTCMonth();
+      const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
       const weekRanges = [
         [1, 7],
         [8, 14],
@@ -470,7 +447,7 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
         });
       });
     } else if (period === 'year') {
-      const year = selectedDateObj.getFullYear();
+      const year = selectedDateObj.getUTCFullYear();
       for (let m = 0; m < 12; m++) {
         const prefix = `${year}-${String(m + 1).padStart(2, '0')}`;
         let sum = 0;
@@ -500,15 +477,11 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
     let totalSumForPie = 0;
 
     if (period === 'week') {
-      const weekStart = new Date(formattedSelectedDate);
-      weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-      const weekEnd = new Date(weekStart);
-      weekEnd.setDate(weekStart.getDate() + 6);
+      const { start: weekStart, end: weekEnd } = expensePeriodRange(selectedIso, 'week');
 
       const aggregatedData: { [category: string]: number } = {};
       Object.keys(groupedData).forEach((dateKey) => {
-        const currentDate = new Date(dateKey);
-        if (currentDate >= weekStart && currentDate <= weekEnd) {
+        if (dateKey >= weekStart && dateKey <= weekEnd) {
           Object.entries(groupedData[dateKey]).forEach(([category, amount]) => {
             if (!aggregatedData[category]) {
               aggregatedData[category] = 0;
@@ -546,12 +519,8 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
       const iso = String(e.expense_date || '').split('T')[0];
       if (period === 'day') return iso === selectedIso;
       if (period === 'week') {
-        const weekStart = new Date(selectedIso);
-        weekStart.setDate(weekStart.getDate() - weekStart.getDay());
-        const weekEnd = new Date(weekStart);
-        weekEnd.setDate(weekStart.getDate() + 6);
-        const d = new Date(iso);
-        return d >= weekStart && d <= weekEnd;
+        const { start, end } = expensePeriodRange(selectedIso, 'week');
+        return iso >= start && iso <= end;
       }
       if (period === 'month') {
         return iso.startsWith(`${selectedDate.split('/')[0]}-${selectedDate.split('/')[1]}`);
@@ -644,37 +613,15 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
   };
 
   const handlePrevDay = () => {
-    const currentDate = new Date(selectedDate.replace(/\//g, '-'));
-    if (selectOptions === 'week') {
-      currentDate.setDate(currentDate.getDate() - 7);
-    } else if (selectOptions === 'month') {
-      currentDate.setMonth(currentDate.getMonth() - 1);
-    } else if (selectOptions === 'year') {
-      currentDate.setFullYear(currentDate.getFullYear() - 1);
-    } else {
-      currentDate.setDate(currentDate.getDate() - 1);
-    }
-    const newDate = currentDate.toISOString().split('T')[0].replace(/-/g, '/');
-    setSelectedDate(newDate);
+    setSelectedDate(shiftExpenseDate(selectedDate, selectOptions, -1).replace(/-/g, '/'));
   };
 
   const handleNextDay = () => {
-    const currentDate = new Date(selectedDate.replace(/\//g, '-'));
-    if (selectOptions === 'week') {
-      currentDate.setDate(currentDate.getDate() + 7);
-    } else if (selectOptions === 'month') {
-      currentDate.setMonth(currentDate.getMonth() + 1);
-    } else if (selectOptions === 'year') {
-      currentDate.setFullYear(currentDate.getFullYear() + 1);
-    } else {
-      currentDate.setDate(currentDate.getDate() + 1);
-    }
-    const newDate = currentDate.toISOString().split('T')[0].replace(/-/g, '/');
-    setSelectedDate(newDate);
+    setSelectedDate(shiftExpenseDate(selectedDate, selectOptions, 1).replace(/-/g, '/'));
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: palette.bg }]}>
       <TopBar selectOptions={selectOptions} setSelectOptions={setSelectOptions} />
       <DatePickerModal
         openModal={openModal}
@@ -843,11 +790,13 @@ const AnalyticsPage: React.FC<AnalyticsPageProp> = ({ userID, refreshTrigger }) 
 
 export default AnalyticsPage;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#171223',
-    padding: 10,
+    backgroundColor: palette.bg,
+    paddingHorizontal: 16,
+    paddingTop: 6,
+    paddingBottom: 10,
   },
   scrollContainer: {
     flex: 1,
@@ -858,87 +807,79 @@ const styles = StyleSheet.create({
   },
   floatingButton: {
     position: 'absolute',
-    bottom: 100,
-    right: 20,
-    width: 56,
-    height: 56,
-    borderRadius: 28,
-    backgroundColor: '#0ac7b8',
+    bottom: 92,
+    right: 18,
+    width: 52,
+    height: 52,
+    borderRadius: 16,
+    backgroundColor: palette.primary,
     justifyContent: 'center',
     alignItems: 'center',
-    elevation: 8,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 4,
-    },
-    shadowOpacity: 0.3,
-    shadowRadius: 4.65,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.16)',
   },
   aiButtonText: {
-    fontSize: 24,
-    // color: '#FFFFFF',
+    fontSize: 22,
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
     justifyContent: 'center',
     alignItems: 'center',
+    padding: 18,
   },
   modalContainer: {
-    backgroundColor: '#1E1B2E',
+    backgroundColor: palette.surface,
     borderRadius: 20,
-    paddingBottom:15,
-    width: '90%',
-    maxHeight: '80%',
-    elevation: 10,
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 20,
-    },
-    shadowOpacity: 0.25,
-    shadowRadius: 10,
+    paddingBottom: 16,
+    width: '100%',
+    maxHeight: '82%',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.12)',
   },
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    padding: 20,
+    paddingHorizontal: 20,
+    paddingVertical: 16,
     borderBottomWidth: 1,
-    borderBottomColor: '#2A2640',
+    borderBottomColor: 'rgba(255,255,255,0.08)',
   },
   modalTitle: {
-    fontSize: 20,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
+    fontSize: 18,
+    fontFamily: 'InterBold',
+    color: palette.textPrimary,
+    letterSpacing: -0.3,
   },
   closeButton: {
-    width: 29,
-    height: 29,
-    borderRadius: 15,
-    backgroundColor: '#FF6B6B',
+    width: 30,
+    height: 30,
+    borderRadius: 10,
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.08)',
     justifyContent: 'center',
     alignItems: 'center',
   },
   closeButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: 'bold',
+    color: palette.textSecondary,
+    fontSize: 14,
+    fontFamily: 'InterBold',
   },
   modalContent: {
-    padding: 20,
-    maxHeight: 400,
+    padding: 18,
+    maxHeight: 440,
   },
   insightsText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    lineHeight: 25,
+    color: palette.textPrimary,
+    fontSize: 15,
+    lineHeight: 24,
     fontFamily: 'InterSemiBold',
   },
   noDataText: {
-    color: '#888',
-    fontSize: 16,
+    color: palette.textMuted,
+    fontSize: 14,
     textAlign: 'center',
     marginTop: 20,
   },
@@ -947,7 +888,7 @@ const styles = StyleSheet.create({
     paddingBottom: 16,
   },
   insightRangeLabel: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
     textAlign: 'center',
@@ -958,36 +899,41 @@ const styles = StyleSheet.create({
   },
   insightKpiCard: {
     flex: 1,
-    backgroundColor: '#27223B',
+    backgroundColor: palette.surface,
     borderRadius: 12,
-    padding: 10,
+    padding: 12,
     alignItems: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
   },
   insightKpiLabel: {
-    color: '#9E99B8',
+    color: palette.textMuted,
     fontSize: 10,
     fontFamily: 'InterSemiBold',
     letterSpacing: 0.6,
   },
   insightKpiValue: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 15,
     fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
     marginTop: 4,
   },
   insightCard: {
-    backgroundColor: '#27223B',
+    backgroundColor: palette.surface,
     borderRadius: 14,
     padding: 14,
     gap: 10,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
   },
   insightCardTitle: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterBold',
   },
   insightCardSub: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 13,
     lineHeight: 19,
   },
@@ -1000,44 +946,45 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   insightCatName: {
-    color: '#EAE6FF',
+    color: '#E4E4E7',
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
   insightCatAmt: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
+    fontVariant: ['tabular-nums'],
   },
   insightBarTrack: {
     height: 5,
     borderRadius: 3,
-    backgroundColor: '#362F50',
+    backgroundColor: palette.surfaceElevated,
     overflow: 'hidden',
   },
   insightBarFill: {
     height: '100%',
     borderRadius: 3,
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
   },
   insightMetaRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 4,
+    paddingVertical: 5,
     borderBottomWidth: 1,
-    borderBottomColor: '#342D4D',
+    borderBottomColor: 'rgba(255,255,255,0.06)',
   },
   insightMetaLabel: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 13,
   },
   insightMetaVal: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
     flexShrink: 1,
     textAlign: 'right',
     marginLeft: 10,
   },
-});
+}));

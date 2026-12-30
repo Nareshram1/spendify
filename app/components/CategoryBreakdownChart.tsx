@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
 import Svg, { Circle, G } from 'react-native-svg';
@@ -37,6 +38,9 @@ const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
   totalSum,
   categoryDetails,
 }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
   const [expanded, setExpanded] = useState(false);
   const [openCategory, setOpenCategory] = useState<string | null>(null);
 
@@ -81,7 +85,7 @@ const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
               cx={DONUT_SIZE / 2}
               cy={DONUT_SIZE / 2}
               r={RADIUS}
-              stroke="#262138"
+              stroke={stylePalette.surface}
               strokeWidth={STROKE_WIDTH}
               fill="transparent"
             />
@@ -156,7 +160,7 @@ const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
                     <Ionicons
                       name={isRowOpen ? 'chevron-up' : 'chevron-down'}
                       size={14}
-                      color="#8D87A8"
+                      color={stylePalette.textSecondary}
                     />
                   )}
                 </View>
@@ -225,7 +229,7 @@ const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
             <Ionicons
               name={expanded ? 'chevron-up' : 'chevron-down'}
               size={16}
-              color="#C8BFFF"
+              color={stylePalette.textPrimary}
             />
           </TouchableOpacity>
         )}
@@ -236,7 +240,7 @@ const CategoryBreakdownChart: React.FC<CategoryBreakdownChartProps> = ({
 
 export default CategoryBreakdownChart;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   wrapper: {
     width: '100%',
     alignItems: 'center',
@@ -255,19 +259,20 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   centerLabel: {
-    color: '#9E99B8',
+    color: palette.textMuted,
     fontSize: 10,
     letterSpacing: 1.2,
     fontFamily: 'InterSemiBold',
   },
   centerAmount: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 20,
     fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
     marginTop: 2,
   },
   centerSub: {
-    color: '#9E99B8',
+    color: palette.textMuted,
     fontSize: 11,
     fontFamily: 'InterSemiBold',
     marginTop: 2,
@@ -275,13 +280,15 @@ const styles = StyleSheet.create({
   listContainer: {
     width: '100%',
     marginTop: 14,
-    gap: 10,
+    gap: 8,
   },
   row: {
-    backgroundColor: '#211B33',
+    backgroundColor: palette.surface,
     borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
+    paddingHorizontal: 13,
+    paddingVertical: 11,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   rowHeader: {
     flexDirection: 'row',
@@ -296,13 +303,13 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   dot: {
-    width: 10,
-    height: 10,
+    width: 9,
+    height: 9,
     borderRadius: 5,
     marginRight: 8,
   },
   categoryName: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterSemiBold',
     flexShrink: 1,
@@ -313,26 +320,28 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   amountText: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterBold',
+    fontVariant: ['tabular-nums'],
   },
   pctText: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
     minWidth: 42,
     textAlign: 'right',
+    fontVariant: ['tabular-nums'],
   },
   barTrack: {
-    height: 5,
-    borderRadius: 3,
-    backgroundColor: '#312A4A',
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: palette.surfaceElevated,
     overflow: 'hidden',
   },
   barFill: {
     height: '100%',
-    borderRadius: 3,
+    borderRadius: 2,
   },
   toggleBtn: {
     flexDirection: 'row',
@@ -340,12 +349,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 6,
     paddingVertical: 10,
-    borderRadius: 10,
-    backgroundColor: '#28213D',
+    borderRadius: 12,
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.separator,
     marginTop: 2,
   },
   toggleBtnText: {
-    color: '#C8BFFF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
@@ -353,9 +364,9 @@ const styles = StyleSheet.create({
     marginLeft: 6,
     paddingHorizontal: 6,
     paddingVertical: 1,
-    borderRadius: 8,
-    backgroundColor: '#2E2747',
-    color: '#B8B2D4',
+    borderRadius: 6,
+    backgroundColor: palette.surface,
+    color: palette.textSecondary,
     fontSize: 11,
     fontFamily: 'InterSemiBold',
     overflow: 'hidden',
@@ -364,7 +375,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: '#2E2747',
+    borderTopColor: palette.separator,
     gap: 8,
   },
   detailMetaRow: {
@@ -373,7 +384,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   detailMetaText: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
   },
@@ -383,13 +394,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   methodPill: {
-    backgroundColor: '#2B2442',
+    backgroundColor: palette.surface,
     paddingHorizontal: 8,
     paddingVertical: 4,
     borderRadius: 8,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   methodPillText: {
-    color: '#D5D0ED',
+    color: palette.textPrimary,
     fontSize: 11,
     fontFamily: 'InterSemiBold',
   },
@@ -403,13 +416,14 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   topItemLabel: {
-    color: '#B8B2D4',
+    color: palette.textSecondary,
     fontSize: 12,
     flex: 1,
   },
   topItemAmount: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
+    fontVariant: ['tabular-nums'],
   },
-});
+}));

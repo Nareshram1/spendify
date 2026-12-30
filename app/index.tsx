@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import Login from './login';
-import { StatusBar } from 'expo-status-bar';
 import { useFonts } from 'expo-font';
 import * as SplashScreen from 'expo-splash-screen';
 import FontAwesome from '@expo/vector-icons/FontAwesome';
@@ -35,7 +34,6 @@ export default function Page() {
 
   return (
     <>
-      <StatusBar style="light" backgroundColor='#171223' />
       <Login /> 
     </>
   );

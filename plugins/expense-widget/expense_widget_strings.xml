@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="expense_widget_name">Spendify Expense Keypad</string>
+    <string name="today_widget_name">Spendify Spent Today</string>
+    <string name="budget_widget_name">Spendify Budget Remaining</string>
+    <string name="expense_widget_action">+ Add expense</string>
+    <string name="expense_widget_hint">Spendify</string>
+</resources>

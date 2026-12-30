@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState } from 'react';
 import { StyleSheet, View, Text, Pressable, ActivityIndicator, ScrollView } from 'react-native';
 import DatePickerModal from './DatePickerModal';
@@ -6,6 +7,9 @@ import { MaterialIcons } from '@expo/vector-icons';
 import CategoryBreakdownChart from './CategoryBreakdownChart';
 
 const CustomDate = ({ userID }: { userID: string }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
     const [isLoading, setIsLoading] = useState(false);
     const [showPie, setShowPie] = useState<boolean>(false);
     const [total, setTotal] = useState<number>(0);
@@ -83,7 +87,7 @@ const CustomDate = ({ userID }: { userID: string }) => {
             name: categoryName,
             amount: expense.amount,
             color: getRandomColor(),
-            legendFontColor: '#FFFFFF',
+            legendFontColor: stylePalette.textPrimary,
             legendFontSize: 12,
             });
         }
@@ -125,7 +129,7 @@ const CustomDate = ({ userID }: { userID: string }) => {
                             setShowDatePicker(true);
                         }}
                     >
-                        <MaterialIcons name="calendar-today" size={20} color="#0ac7b8" />
+                        <MaterialIcons name="calendar-today" size={20} color={stylePalette.textPrimary} />
                         <Text style={styles.dateText}>{selectedDateSt}</Text>
                     </Pressable>
 
@@ -140,7 +144,7 @@ const CustomDate = ({ userID }: { userID: string }) => {
                             setShowDatePicker(true);
                         }}
                     >
-                        <MaterialIcons name="calendar-today" size={20} color="#0ac7b8" />
+                        <MaterialIcons name="calendar-today" size={20} color={stylePalette.textPrimary} />
                         <Text style={styles.dateText}>{selectedDateEnd}</Text>
                     </Pressable>
                 </View>
@@ -151,7 +155,7 @@ const CustomDate = ({ userID }: { userID: string }) => {
                     disabled={isLoading}
                 >
                     {isLoading ? (
-                        <ActivityIndicator color="#FFFFFF" />
+                        <ActivityIndicator color={stylePalette.textPrimary} />
                     ) : (
                         <Text style={styles.analyzeButtonText}>Analyze Expenses</Text>
                     )}
@@ -175,10 +179,10 @@ const CustomDate = ({ userID }: { userID: string }) => {
     );
 };
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
     container: {
         flex: 1,
-        backgroundColor: '#171223',
+        backgroundColor: palette.bg,
     },
     scrollContent: {
         padding: 16,
@@ -190,12 +194,12 @@ const styles = StyleSheet.create({
     headerTitle: {
         fontSize: 28,
         fontWeight: 'bold',
-        color: '#FFFFFF',
+        color: palette.textPrimary,
         marginBottom: 4,
     },
     headerSubtitle: {
         fontSize: 16,
-        color: '#999999',
+        color: palette.textSecondary,
     },
     datePickerContainer: {
         marginBottom: 24,
@@ -210,24 +214,24 @@ const styles = StyleSheet.create({
         flex: 1,
         flexDirection: 'row',
         alignItems: 'center',
-        backgroundColor: '#262336',
+        backgroundColor: palette.surfaceElevated,
         padding: 12,
         borderRadius: 12,
         gap: 8,
     },
     dateText: {
-        color: '#FFFFFF',
+        color: palette.textPrimary,
         fontSize: 16,
     },
     dateRangeDivider: {
         paddingHorizontal: 12,
     },
     dividerText: {
-        color: '#666666',
+        color: palette.textSecondary,
         fontSize: 16,
     },
     analyzeButton: {
-        backgroundColor: '#0ac7b8',
+        backgroundColor: palette.primary,
         borderRadius: 12,
         padding: 16,
         alignItems: 'center',
@@ -236,7 +240,7 @@ const styles = StyleSheet.create({
         opacity: 0.6,
     },
     analyzeButtonText: {
-        color: '#FFFFFF',
+        color: palette.onPrimary,
         fontSize: 16,
         fontWeight: '600',
     },
@@ -251,20 +255,20 @@ const styles = StyleSheet.create({
     },
     totalLabel: {
         fontSize: 16,
-        color: '#999999',
+        color: palette.textSecondary,
         marginBottom: 4,
     },
     totalAmount: {
         fontSize: 32,
         fontWeight: 'bold',
-        color: '#FFFFFF',
+        color: palette.textPrimary,
     },
     emptyState: {
         alignItems: 'center',
         gap: 12,
     },
     emptyStateText: {
-        color: '#666666',
+        color: palette.textSecondary,
         fontSize: 16,
         textAlign: 'center',
     },
@@ -295,16 +299,16 @@ const styles = StyleSheet.create({
         marginRight: 10,
     },
     legendName: {
-        color: '#FFFFFF',
+        color: palette.textPrimary,
         fontSize: 15,
         fontWeight: '600',
         flexShrink: 1,
     },
     legendValue: {
-        color: '#FFFFFF',
+        color: palette.textPrimary,
         fontSize: 14,
         fontWeight: '600',
     },
-});
+}));
 
 export default CustomDate;

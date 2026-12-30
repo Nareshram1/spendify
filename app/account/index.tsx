@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState, useEffect, useRef } from 'react';
 import {
   StyleSheet,
@@ -6,7 +7,6 @@ import {
   TouchableOpacity,
   Alert,
   ScrollView,
-  SafeAreaView,
   Modal,
   Animated,
   ActivityIndicator,
@@ -14,10 +14,11 @@ import {
   TextInput,
   Switch,
 } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { deleteValueFor, getValueFor } from '../../utils/secureStore';
 import { router } from 'expo-router';
+import { clearExpenseWidgets } from '@/utils/expenseWidgets';
 import {
   fetchUserInfoById,
   logoutUser,
@@ -45,6 +46,9 @@ interface UserInfo {
 }
 
 function Account(): JSX.Element {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
   const [userInfo, setUserInfo] = useState<UserInfo>({
     name: 'Loading...',
     email: 'Loading...',
@@ -448,6 +452,7 @@ function Account(): JSX.Element {
             await clearLocalUserStorage(storedUserId);
             await deleteValueFor('user_id');
             await deleteValueFor('user_email');
+            await clearExpenseWidgets();
             router.replace('/');
           },
         },
@@ -503,6 +508,7 @@ function Account(): JSX.Element {
               await logoutUser().catch(() => {});
               await deleteValueFor('user_id');
               await deleteValueFor('user_email');
+              await clearExpenseWidgets();
               Alert.alert('Account Deleted', 'Your account has been permanently deleted.');
               router.replace('/');
             } catch (error: any) {
@@ -521,8 +527,7 @@ function Account(): JSX.Element {
 
 
   return (
-    <SafeAreaView style={styles.safeArea}>
-      <StatusBar backgroundColor="#171223" />
+    <SafeAreaView style={styles.safeArea} edges={['left', 'right', 'bottom']}>
       <ScrollView contentContainerStyle={styles.container}>
         <Animated.View style={{ opacity: fadeAnim, width: '100%' }}>
           <Text style={styles.header}>Account Management</Text>
@@ -560,7 +565,7 @@ function Account(): JSX.Element {
           <View style={styles.section}>
             <Text style={styles.sectionHeader}>Security</Text>
             <TouchableOpacity style={styles.button} onPress={handleChangePassword}>
-              <Ionicons name="key-outline" size={20} color="#171223" />
+              <Ionicons name="key-outline" size={20} color={stylePalette.onPrimary} />
               <Text style={styles.buttonText}>  Change Password</Text>
             </TouchableOpacity>
           </View>
@@ -569,7 +574,7 @@ function Account(): JSX.Element {
             <View style={styles.section}>
               <Text style={styles.sectionHeader}>Master Admin</Text>
               <TouchableOpacity style={styles.button} onPress={openAdminPanel}>
-                <Ionicons name="megaphone-outline" size={20} color="#171223" />
+                <Ionicons name="megaphone-outline" size={20} color={stylePalette.onPrimary} />
                 <Text style={styles.buttonText}>  App Updates & Timed News</Text>
               </TouchableOpacity>
             </View>
@@ -579,7 +584,7 @@ function Account(): JSX.Element {
           <View style={styles.section}>
             <Text style={styles.sectionHeader}>Data Management</Text>
             <TouchableOpacity style={styles.button} onPress={() => setExportModalVisible(true)}>
-              <Ionicons name="cloud-download-outline" size={20} color="#171223" />
+              <Ionicons name="cloud-download-outline" size={20} color={stylePalette.onPrimary} />
               <Text style={styles.buttonText}>  Export My Data</Text>
             </TouchableOpacity>
           </View>
@@ -594,15 +599,15 @@ function Account(): JSX.Element {
                 router.back();
               }}
             >
-              <Ionicons name="school-outline" size={20} color="#171223" />
+              <Ionicons name="school-outline" size={20} color={stylePalette.onPrimary} />
               <Text style={styles.buttonText}>  View App Tutorial</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.button} onPress={handleLogOut}>
-              <Ionicons name="log-out-outline" size={20} color="#171223" />
+              <Ionicons name="log-out-outline" size={20} color={stylePalette.onPrimary} />
               <Text style={styles.buttonText}>  Logout</Text>
             </TouchableOpacity>
             <TouchableOpacity style={[styles.button, styles.deleteButton]} onPress={handleDeleteAccount}>
-              <Ionicons name="trash-outline" size={20} color="#fff" />
+              <Ionicons name="trash-outline" size={20} color={stylePalette.textPrimary} />
               <Text style={[styles.buttonText, { color: '#fff' }]}>  Delete Account</Text>
             </TouchableOpacity>
           </View>
@@ -636,7 +641,7 @@ function Account(): JSX.Element {
               <View style={styles.modalView}>
                 <Text style={styles.modalText}>Export Data As</Text>
                 {isLoading ? (
-                  <ActivityIndicator size="large" color="#0ac7b8" />
+                  <ActivityIndicator size="large" color={stylePalette.textPrimary} />
                 ) : (
                   <>
                     <View style={styles.modalButtonContainer}>
@@ -678,7 +683,7 @@ function Account(): JSX.Element {
                 <TextInput
                   style={styles.input}
                   placeholder="Current password"
-                  placeholderTextColor="#9E99B8"
+                  placeholderTextColor="#8E8E93"
                   secureTextEntry
                   value={currentPassword}
                   onChangeText={setCurrentPassword}
@@ -686,7 +691,7 @@ function Account(): JSX.Element {
                 <TextInput
                   style={styles.input}
                   placeholder="New password (min 6 chars)"
-                  placeholderTextColor="#9E99B8"
+                  placeholderTextColor="#8E8E93"
                   secureTextEntry
                   value={newPassword}
                   onChangeText={setNewPassword}
@@ -694,13 +699,13 @@ function Account(): JSX.Element {
                 <TextInput
                   style={styles.input}
                   placeholder="Confirm new password"
-                  placeholderTextColor="#9E99B8"
+                  placeholderTextColor="#8E8E93"
                   secureTextEntry
                   value={confirmNewPassword}
                   onChangeText={setConfirmNewPassword}
                 />
                 {updatingPassword ? (
-                  <ActivityIndicator size="large" color="#0ac7b8" />
+                  <ActivityIndicator size="large" color={stylePalette.textPrimary} />
                 ) : (
                   <View style={styles.modalButtonContainer}>
                     <TouchableOpacity
@@ -733,7 +738,7 @@ function Account(): JSX.Element {
                 <View style={styles.adminHeaderRow}>
                   <Text style={[styles.modalText, { marginBottom: 0 }]}>Master Admin</Text>
                   <TouchableOpacity onPress={() => setAdminModalVisible(false)}>
-                    <Ionicons name="close" size={24} color="#fff" />
+                    <Ionicons name="close" size={24} color={stylePalette.textPrimary} />
                   </TouchableOpacity>
                 </View>
 
@@ -761,7 +766,7 @@ function Account(): JSX.Element {
                         value={minVersion}
                         onChangeText={setMinVersion}
                         placeholder="e.g. 2.9.2"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                       />
                       <Text style={styles.adminLabel}>Latest Version</Text>
                       <TextInput
@@ -769,14 +774,14 @@ function Account(): JSX.Element {
                         value={latestVersion}
                         onChangeText={setLatestVersion}
                         placeholder="e.g. 2.9.2"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                       />
                       <View style={styles.adminSwitchRow}>
                         <Text style={styles.adminLabel}>Force Update (block old versions)</Text>
                         <Switch
                           value={forceUpdate}
                           onValueChange={setForceUpdate}
-                          trackColor={{ false: '#3b2f4c', true: '#0ac7b8' }}
+                          trackColor={{ false: '#27272A', true: '#FFFFFF' }}
                           thumbColor="#fff"
                         />
                       </View>
@@ -786,7 +791,7 @@ function Account(): JSX.Element {
                         value={updateTitle}
                         onChangeText={setUpdateTitle}
                         placeholder="Update Available"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                       />
                       <Text style={styles.adminLabel}>Update Message</Text>
                       <TextInput
@@ -795,7 +800,7 @@ function Account(): JSX.Element {
                         value={updateMessage}
                         onChangeText={setUpdateMessage}
                         placeholder="What's new or why update is required"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                       />
                       <Text style={styles.adminLabel}>Download / Store URL</Text>
                       <TextInput
@@ -803,7 +808,7 @@ function Account(): JSX.Element {
                         value={updateUrl}
                         onChangeText={setUpdateUrl}
                         placeholder="https://..."
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                         autoCapitalize="none"
                       />
                       <TouchableOpacity
@@ -812,7 +817,7 @@ function Account(): JSX.Element {
                         disabled={adminBusy}
                       >
                         {adminBusy ? (
-                          <ActivityIndicator color="#171223" />
+                          <ActivityIndicator color={stylePalette.onPrimary} />
                         ) : (
                           <Text style={styles.buttonText}>Save Update Config</Text>
                         )}
@@ -826,7 +831,7 @@ function Account(): JSX.Element {
                         value={newsTitle}
                         onChangeText={setNewsTitle}
                         placeholder="Announcement title"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                       />
                       <Text style={styles.adminLabel}>Message</Text>
                       <TextInput
@@ -835,7 +840,7 @@ function Account(): JSX.Element {
                         value={newsMessage}
                         onChangeText={setNewsMessage}
                         placeholder="Message shown to users"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                       />
                       <View style={{ flexDirection: 'row', gap: 8 }}>
                         <View style={{ flex: 1 }}>
@@ -845,7 +850,7 @@ function Account(): JSX.Element {
                             value={newsBadge}
                             onChangeText={setNewsBadge}
                             placeholder="Holiday / News"
-                            placeholderTextColor="#9E99B8"
+                            placeholderTextColor="#8E8E93"
                           />
                         </View>
                         <View style={{ width: 90 }}>
@@ -856,7 +861,7 @@ function Account(): JSX.Element {
                             onChangeText={setNewsDays}
                             keyboardType="numeric"
                             placeholder="7"
-                            placeholderTextColor="#9E99B8"
+                            placeholderTextColor="#8E8E93"
                           />
                         </View>
                       </View>
@@ -866,14 +871,14 @@ function Account(): JSX.Element {
                         value={newsCtaLabel}
                         onChangeText={setNewsCtaLabel}
                         placeholder="Button label (optional)"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                       />
                       <TextInput
                         style={styles.input}
                         value={newsCtaUrl}
                         onChangeText={setNewsCtaUrl}
                         placeholder="https://... (optional)"
-                        placeholderTextColor="#9E99B8"
+                        placeholderTextColor="#8E8E93"
                         autoCapitalize="none"
                       />
                       <TouchableOpacity
@@ -882,7 +887,7 @@ function Account(): JSX.Element {
                         disabled={adminBusy}
                       >
                         {adminBusy ? (
-                          <ActivityIndicator color="#171223" />
+                          <ActivityIndicator color={stylePalette.onPrimary} />
                         ) : (
                           <Text style={styles.buttonText}>Publish Timed News</Text>
                         )}
@@ -904,7 +909,7 @@ function Account(): JSX.Element {
                               <Switch
                                 value={item.is_active}
                                 onValueChange={() => handleToggleAnnouncement(item)}
-                                trackColor={{ false: '#3b2f4c', true: '#0ac7b8' }}
+                                trackColor={{ false: '#27272A', true: '#FFFFFF' }}
                                 thumbColor="#fff"
                               />
                             </View>
@@ -927,10 +932,10 @@ function Account(): JSX.Element {
 export default Account;
 
 // Stylesheet remains the same
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: '#171223', // Background color
+    backgroundColor: palette.bg, // Background color
   },
   container: {
     flexGrow: 1,
@@ -940,14 +945,14 @@ const styles = StyleSheet.create({
   header: {
     fontSize: 32,
     fontWeight: 'bold',
-    color: '#0ac7b8', // Accent color
+    color: palette.textPrimary, // Accent color
     marginBottom: 30,
     marginTop: 20,
     textAlign: 'center',
   },
   section: {
     width: '100%',
-    backgroundColor: '#2a203b', // Slightly lighter background for sections
+    backgroundColor: palette.surface, // Slightly lighter background for sections
     borderRadius: 15,
     padding: 20,
     marginBottom: 20,
@@ -960,7 +965,7 @@ const styles = StyleSheet.create({
   sectionHeader: {
     fontSize: 22,
     fontWeight: 'bold',
-    color: '#0ac7b8', // Accent color
+    color: palette.textPrimary, // Accent color
     marginBottom: 15,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(10, 199, 184, 0.3)', // Semi-transparent accent color
@@ -972,30 +977,30 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     paddingVertical: 5,
     borderBottomWidth: 0.5,
-    borderBottomColor: 'rgba(255, 255, 255, 0.1)',
+    borderBottomColor: palette.separator,
   },
   infoLabel: {
     fontSize: 16,
-    color: '#ccc', // Lighter text for labels
+    color: palette.textSecondary, // Lighter text for labels
     fontWeight: '600',
   },
   infoValue: {
     fontSize: 16,
-    color: '#fff', // White text for values
+    color: palette.textPrimary, // White text for values
     flexShrink: 1, // Allow text to wrap
     textAlign: 'right',
   },
   input: {
     width: '100%',
     height: 50,
-    backgroundColor: '#3b2f4c', // Input background
+    backgroundColor: palette.surfaceElevated, // Input background
     borderRadius: 10,
     paddingHorizontal: 15,
     fontSize: 16,
-    color: '#fff',
+    color: palette.textPrimary,
     marginBottom: 15,
     borderWidth: 1,
-    borderColor: '#0ac7b8', // Accent color border
+    borderColor: '#FFFFFF', // Accent color border
   },
   button: {
     flexDirection: 'row',
@@ -1003,17 +1008,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     width: '100%',
     height: 50,
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
     borderRadius: 10,
     marginTop: 10,
-    shadowColor: '#0ac7b8',
+    shadowColor: '#FFFFFF',
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.5,
     shadowRadius: 5,
     elevation: 5,
   },
   buttonText: {
-    color: '#171223', // Text color matching background
+    color: palette.onPrimary, // Text color matching background
     fontSize: 18,
     fontWeight: 'bold',
   },
@@ -1031,7 +1036,7 @@ const styles = StyleSheet.create({
   },
   modalView: {
     margin: 20,
-    backgroundColor: '#2a203b', // Section background for modal
+    backgroundColor: palette.surface, // Section background for modal
     borderRadius: 20,
     padding: 35,
     alignItems: 'center',
@@ -1047,13 +1052,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     fontSize: 20,
     fontWeight: 'bold',
-    color: '#fff',
+    color: palette.textPrimary,
   },
   modalSubText: {
     marginBottom: 20,
     textAlign: 'center',
     fontSize: 16,
-    color: '#ccc',
+    color: palette.textSecondary,
   },
   modalButtonContainer: {
     flexDirection: 'row',
@@ -1074,7 +1079,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#e74c3c', // Red for confirm delete
   },
   exportFormatButton: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
   },
   avatarContainer: {
     alignItems: 'center',
@@ -1084,7 +1089,7 @@ const styles = StyleSheet.create({
     width: 80,
     height: 80,
     borderRadius: 40,
-    backgroundColor: '#3b2f4c',
+    backgroundColor: palette.surfaceElevated,
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: '#000',
@@ -1094,7 +1099,7 @@ const styles = StyleSheet.create({
   },
   avatarText: {
     fontSize: 28,
-    color: '#fff',
+    color: palette.textPrimary,
     fontWeight: 'bold',
   },
   adminHeaderRow: {
@@ -1114,19 +1119,19 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 9,
     borderRadius: 10,
-    backgroundColor: '#3b2f4c',
+    backgroundColor: palette.surfaceElevated,
     alignItems: 'center',
   },
   adminTabActive: {
-    backgroundColor: '#0ac7b8',
+    backgroundColor: palette.primary,
   },
   adminTabText: {
-    color: '#fff',
+    color: palette.textSecondary,
     fontWeight: 'bold',
     fontSize: 13,
   },
   adminLabel: {
-    color: '#ccc',
+    color: palette.textSecondary,
     fontSize: 12,
     fontWeight: '600',
     marginBottom: 2,
@@ -1140,18 +1145,18 @@ const styles = StyleSheet.create({
   adminNewsRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#3b2f4c',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 10,
     padding: 10,
   },
   adminNewsTitle: {
-    color: '#fff',
+    color: palette.textPrimary,
     fontSize: 13,
     fontWeight: 'bold',
   },
   adminNewsMeta: {
-    color: '#ccc',
+    color: palette.textSecondary,
     fontSize: 11,
     marginTop: 2,
   },
-});
+}));

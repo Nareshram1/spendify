@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 // ChartDisplay.tsx
 import React from 'react';
 import { View, Text, StyleSheet, ActivityIndicator, TouchableOpacity } from 'react-native';
@@ -19,13 +20,16 @@ interface ChartDisplayProps {
 }
 
 const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, selectOptions, chartType, setChartType }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
 
   const chartConfig = {
-    backgroundColor: '#171223',
-    backgroundGradientFrom: '#171223',
-    backgroundGradientTo: '#171223',
-    color: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
-    labelColor: (opacity = 1) => `rgba(255, 255, 255, ${opacity})`,
+    backgroundColor: stylePalette.surface,
+    backgroundGradientFrom: stylePalette.surface,
+    backgroundGradientTo: stylePalette.surface,
+    color: () => stylePalette.textPrimary,
+    labelColor: () => stylePalette.textSecondary,
     style: {
       borderRadius: 16,
     },
@@ -39,7 +43,7 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
   return (
     <View style={styles.chartContainer}>
       {loading ? (
-        <ActivityIndicator size="large" color="#fff" />
+        <ActivityIndicator size="large" color={stylePalette.textPrimary} />
       ) : (
         <>
           {isPieData ? (
@@ -49,19 +53,32 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
                   style={[styles.toggleButton, chartType === 'pie' && styles.activeButton]}
                   onPress={() => setChartType('pie')}
                 >
-                  <Text style={styles.toggleButtonText}>Category Breakdown</Text>
+                  <Text
+                    style={[
+                      styles.toggleButtonText,
+                      chartType === 'pie' && styles.activeButtonText,
+                    ]}
+                  >
+                    Breakdown
+                  </Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={[styles.toggleButton, chartType === 'line' && styles.activeButton]}
                   onPress={() => setChartType('line')}
                 >
-                  <Text style={styles.toggleButtonText}>Spending Dynamics</Text>
+                  <Text
+                    style={[
+                      styles.toggleButtonText,
+                      chartType === 'line' && styles.activeButtonText,
+                    ]}
+                  >
+                    Trends
+                  </Text>
                 </TouchableOpacity>
               </View>
 
               {chartType === 'pie' ? (
                 <>
-                  <Text style={styles.chartTitle}>Category wise expense</Text>
                   {data.pieData && data.pieData.length > 0 ? (
                     <CategoryBreakdownChart
                       categories={data.pieData}
@@ -70,13 +87,12 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
                     />
                   ) : (
                     <View style={styles.noDataContainer}>
-                      <Text style={styles.noDataText}>No category data available.</Text>
+                      <Text style={styles.noDataText}>No category data available</Text>
                     </View>
                   )}
                 </>
               ) : (
                 <>
-                  <Text style={styles.chartTitle}>Spending Dynamics</Text>
                   {data.dynamicsData && data.dynamicsData.length > 0 ? (
                     <SpendingDynamicsChart
                       points={data.dynamicsData}
@@ -84,7 +100,7 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
                     />
                   ) : (
                     <View style={styles.noDataContainer}>
-                      <Text style={styles.noDataText}>No spending dynamics available.</Text>
+                      <Text style={styles.noDataText}>No spending trends available</Text>
                     </View>
                   )}
                 </>
@@ -92,8 +108,8 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
             </>
           ) : (
             <View style={styles.noDataContainer}>
-              <Text style={styles.noDataText}>No expenses logged for this {selectOptions}.</Text>
-              <Text style={styles.noDataSubText}>Try selecting a different date or add a new expense!</Text>
+              <Text style={styles.noDataText}>No expenses for this {selectOptions}</Text>
+              <Text style={styles.noDataSubText}>Try picking another date or logging a new expense.</Text>
             </View>
           )}
         </>
@@ -104,102 +120,71 @@ const ChartDisplay: React.FC<ChartDisplayProps> = ({ loading, isPieData, data, s
 
 export default ChartDisplay;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   chartContainer: {
     flex: 1,
-    justifyContent: 'center',
+    justifyContent: 'flex-start',
     alignItems: 'center',
+    paddingTop: 6,
   },
   toggleContainer: {
     flexDirection: 'row',
-    marginBottom: 20,
-    backgroundColor: '#2c2c44',
-    borderRadius: 10,
+    width: '100%',
+    marginBottom: 16,
+    backgroundColor: palette.surface,
+    borderRadius: 12,
+    padding: 4,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   toggleButton: {
-    paddingVertical: 10,
-    paddingHorizontal: 15,
-    borderRadius: 10,
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: 9,
+    alignItems: 'center',
   },
   activeButton: {
-    backgroundColor: '#5A4E8E',
+    backgroundColor: palette.surface,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   toggleButtonText: {
-    color: 'white',
+    color: palette.textSecondary,
     fontFamily: 'InterSemiBold',
-    fontSize: 14,
+    fontSize: 13,
+  },
+  activeButtonText: {
+    color: palette.textPrimary,
   },
   chartTitle: {
-    color: 'white',
-    fontSize: 18,
+    color: palette.textPrimary,
+    fontSize: 16,
     marginBottom: 10,
     fontFamily: 'InterBold',
   },
-  totalExpense: {
-    color: 'white',
-    fontSize: 18,
-    marginTop: 10,
-    fontFamily: 'cool',
-  },
   noDataContainer: {
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    padding: 20,
-    backgroundColor: '#2c2c44',
-    borderRadius: 15,
+    paddingVertical: 32,
+    paddingHorizontal: 20,
+    backgroundColor: palette.surface,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: palette.separator,
+    marginTop: 12,
   },
   noDataText: {
-    color: 'white',
-    fontSize: 18,
+    color: palette.textPrimary,
+    fontSize: 15,
     fontFamily: 'InterSemiBold',
     textAlign: 'center',
   },
   noDataSubText: {
-    color: '#a9a9a9',
-    fontSize: 14,
-    fontFamily: 'InterSemiBold',
-    marginTop: 10,
+    color: palette.textMuted,
+    fontSize: 13,
+    fontFamily: 'InterRegular',
+    marginTop: 6,
     textAlign: 'center',
   },
-  legendContainer: {
-    marginTop: 16,
-    width: '100%',
-    gap: 8,
-  },
-  legendItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    borderRadius: 10,
-    width: '100%',
-  },
-  legendLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flex: 1,
-    marginRight: 12,
-  },
-  legendDot: {
-    width: 12,
-    height: 12,
-    borderRadius: 6,
-    marginRight: 10,
-  },
-  legendName: {
-    color: 'white',
-    fontSize: 15,
-    fontFamily: 'InterSemiBold',
-    flexShrink: 1,
-  },
-  legendText: {
-    color: 'white',
-    fontSize: 14,
-    fontFamily: 'InterSemiBold',
-  },
-  chartText: {
-    borderRadius: 5,
-    width: '100%',
-  },
-});
+}));

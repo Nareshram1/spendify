@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState } from 'react';
 import {
   View,
@@ -8,6 +9,7 @@ import {
   FlatList,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import Theme from '@/constants/theme';
 
 interface TopBarProps {
   selectOptions: string;
@@ -23,6 +25,9 @@ const options = [
 ];
 
 const TopBar: React.FC<TopBarProps> = ({ selectOptions, setSelectOptions }) => {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
   const [modalVisible, setModalVisible] = useState(false);
 
   const handleSelectOption = (value: string) => {
@@ -36,21 +41,19 @@ const TopBar: React.FC<TopBarProps> = ({ selectOptions, setSelectOptions }) => {
 
   return (
     <View style={styles.topBar}>
-      <View style={styles.leftContainer}>
-        <Ionicons name="flash-outline" size={26} color="white" />
-        <Text style={styles.mainText}>Insights</Text>
-      </View>
+      <Text style={styles.mainText}>Insights</Text>
 
       <TouchableOpacity
         style={styles.customPickerButton}
         onPress={() => setModalVisible(true)}
+        activeOpacity={0.78}
       >
         <Text style={styles.customPickerButtonText}>{selectedLabel}</Text>
-        <Ionicons name="chevron-down" size={18} color="white" />
+        <Ionicons name="chevron-down" size={16} color={stylePalette.textSecondary} />
       </TouchableOpacity>
 
       <Modal
-        animationType="fade" // Or "slide"
+        animationType="fade"
         transparent={true}
         visible={modalVisible}
         onRequestClose={() => setModalVisible(false)}
@@ -58,28 +61,34 @@ const TopBar: React.FC<TopBarProps> = ({ selectOptions, setSelectOptions }) => {
         <TouchableOpacity
           style={styles.modalOverlay}
           activeOpacity={1}
-          onPressOut={() => setModalVisible(false)} // Close modal when tapping outside
+          onPressOut={() => setModalVisible(false)}
         >
           <View style={styles.modalContent}>
+            <Text style={styles.modalHeading}>Time range</Text>
             <FlatList
               data={options}
               keyExtractor={(item) => item.value}
-              renderItem={({ item }) => (
-                <TouchableOpacity
-                  style={styles.modalItem}
-                  onPress={() => handleSelectOption(item.value)}
-                >
-                  <Text
-                    style={[
-                      styles.modalItemText,
-                      selectOptions === item.value &&
-                        styles.modalSelectedItemText,
-                    ]}
+              renderItem={({ item }) => {
+                const isSelected = selectOptions === item.value;
+                return (
+                  <TouchableOpacity
+                    style={[styles.modalItem, isSelected && styles.modalItemSelected]}
+                    onPress={() => handleSelectOption(item.value)}
                   >
-                    {item.label}
-                  </Text>
-                </TouchableOpacity>
-              )}
+                    <Text
+                      style={[
+                        styles.modalItemText,
+                        isSelected && styles.modalSelectedItemText,
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                    {isSelected && (
+                      <Ionicons name="checkmark" size={16} color={stylePalette.textPrimary} />
+                    )}
+                  </TouchableOpacity>
+                );
+              }}
             />
           </View>
         </TouchableOpacity>
@@ -90,73 +99,80 @@ const TopBar: React.FC<TopBarProps> = ({ selectOptions, setSelectOptions }) => {
 
 export default TopBar;
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   topBar: {
-    paddingVertical: 10,
-    paddingHorizontal: 10,
+    paddingVertical: 12,
+    paddingHorizontal: 6,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#171223',
-  },
-  leftContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    backgroundColor: palette.bg,
   },
   mainText: {
-    color: 'white',
-    fontSize: 24,
-    fontWeight: '600',
-    marginLeft: 8,
-    letterSpacing: 1,
-    // fontFamily: 'cool', // Make sure this font is loaded
+    color: palette.textPrimary,
+    fontSize: 22,
+    fontFamily: Theme.fonts.bold,
+    letterSpacing: -0.4,
   },
   customPickerButton: {
-    backgroundColor: '#0ac7b8',
-    borderRadius: 30,
-    width: 140,
-    height: 40,
+    backgroundColor: palette.surfaceElevated,
+    borderRadius: Theme.radius.md,
+    height: 38,
     flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 10,
+    paddingHorizontal: 14,
+    gap: 6,
+    borderWidth: 1,
+    borderColor: palette.separator,
   },
   customPickerButtonText: {
-    color: 'white',
-    fontSize: 16,
-    marginRight: 5,
+    color: palette.textPrimary,
+    fontSize: 13,
+    fontFamily: Theme.fonts.semiBold,
   },
   modalOverlay: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0, 0, 0, 0.5)', // Dim background
+    backgroundColor: palette.surfaceOverlay,
+    padding: 24,
   },
   modalContent: {
-    backgroundColor: 'white',
-    borderRadius: 10,
-    padding: 10,
-    width: 200, // Adjust width as needed
-    maxHeight: '50%', // Limit height for scrollability
-    shadowColor: '#000',
-    shadowOffset: {
-      width: 0,
-      height: 2,
-    },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 5,
+    backgroundColor: palette.surface,
+    borderRadius: Theme.radius.lg,
+    padding: 12,
+    width: 240,
+    borderWidth: 1,
+    borderColor: palette.separator,
+  },
+  modalHeading: {
+    color: palette.textMuted,
+    fontSize: 11,
+    fontFamily: Theme.fonts.semiBold,
+    textTransform: 'uppercase',
+    letterSpacing: 0.6,
+    paddingHorizontal: 12,
+    paddingTop: 4,
+    paddingBottom: 8,
   },
   modalItem: {
-    paddingVertical: 12,
-    paddingHorizontal: 15,
+    paddingVertical: 11,
+    paddingHorizontal: 12,
+    borderRadius: Theme.radius.sm,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  modalItemSelected: {
+    backgroundColor: palette.surfaceElevated,
   },
   modalItemText: {
-    fontSize: 16,
-    color: '#333',
+    fontSize: 14,
+    fontFamily: Theme.fonts.semiBold,
+    color: palette.textPrimary,
   },
   modalSelectedItemText: {
-    fontWeight: 'bold',
-    color: '#0ac7b8', // Highlight selected item
+    color: palette.textPrimary,
   },
-});
+}));

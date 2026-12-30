@@ -2,6 +2,27 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
 import { supabase } from './supabaseClient';
 import { getValueFor, save, saveCategory, deleteValueFor } from './secureStore';
+import { addCalendarDays, expenseDateKey, expensePeriodRange } from './expenseDates';
+
+// PostgREST limits rows per response. Page every query so large months and
+// years retain all expenses, including the last months of the year.
+async function fetchExpenseRows(userID: string, start: string, endExclusive: string, columns: string): Promise<any[]> {
+  const rows: any[] = [];
+  const pageSize = 500;
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await supabase.from('expenses')
+      .select(columns)
+      .eq('user_id', userID)
+      .gte('expense_date', start)
+      .lt('expense_date', endExclusive)
+      .order('id', { ascending: true })
+      .range(offset, offset + pageSize - 1);
+    if (error) throw error;
+    const page = data || [];
+    rows.push(...page);
+    if (page.length < pageSize) return rows;
+  }
+}
 
 const OFFLINE_EXPENSE_QUEUE_KEY = 'offline_expenses_queue_v1';
 let activeSyncPromise: Promise<{ synced: number; failed: number; remaining: number }> | null = null;
@@ -65,6 +86,17 @@ async function enqueueOfflineExpense(expense: any): Promise<void> {
     _localId: `offline_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     _queuedAt: new Date().toISOString(),
   });
+  await AsyncStorage.setItem(OFFLINE_EXPENSE_QUEUE_KEY, JSON.stringify(queue));
+}
+
+// Transfer a native widget entry into the existing offline queue before syncing.
+// The stable local ID makes a repeated transfer harmless.
+export async function queueWidgetExpense(expense: any, widgetId: string): Promise<void> {
+  const queue = await getOfflineExpenseQueue();
+  const localId = 'widget_' + widgetId;
+  if (queue.some((item) => item._localId === localId)) return;
+  const { _widgetId, ...payload } = expense;
+  queue.push({ ...payload, _localId: localId, _queuedAt: new Date().toISOString() });
   await AsyncStorage.setItem(OFFLINE_EXPENSE_QUEUE_KEY, JSON.stringify(queue));
 }
 
@@ -494,32 +526,21 @@ export class ExpenseService {
     }
 
     try {
-      const today = referenceDate ? new Date(referenceDate) : new Date();
-      const monthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}`;
+      const today = expenseDateKey(referenceDate);
+      const monthKey = today.slice(0, 7);
       const cacheKey = `cache_month_total_${userID}_${monthKey}`;
-
-      const startOfMonth = new Date(today.getFullYear(), today.getMonth(), 1).toISOString();
-      const nextMonthStart = new Date(today.getFullYear(), today.getMonth() + 1, 1).toISOString();
+      const { start, end } = expensePeriodRange(today, 'month');
 
       let remoteTotal: number | null = null;
       const online = await isDeviceOnline();
 
       if (online) {
-        const { data, error } = await supabase
-          .from('expenses')
-          .select('amount')
-          .eq('user_id', userID)
-          .gte('expense_date', startOfMonth)
-          .lt('expense_date', nextMonthStart);
-
-        if (!error && data) {
-          remoteTotal = data.reduce(
-            (sum: number, expense: { amount: number }) => sum + expense.amount,
-            0
-          );
+        try {
+          const data = await fetchExpenseRows(userID, start, addCalendarDays(end, 1), 'amount');
+          remoteTotal = data.reduce((sum, expense) => sum + (Number(expense.amount) || 0), 0);
           await AsyncStorage.setItem(cacheKey, String(remoteTotal)).catch(() => {});
-        } else if (error) {
-          console.error('Error fetching total expenses for the current month:', error.message);
+        } catch (error) {
+          console.error('Error fetching total expenses for the current month:', error);
         }
       }
 
@@ -583,6 +604,7 @@ export class ExpenseService {
       category_id?: string;
       expense_method?: string;
       expense_date?: string;
+      description?: string;
     }
   ): Promise<boolean> {
     if (!expenseId) {
@@ -595,6 +617,7 @@ export class ExpenseService {
       
       if (updatedData.amount !== undefined) updateObject.amount = updatedData.amount;
       if (updatedData.category_id !== undefined) updateObject.category_id = updatedData.category_id;
+      if (updatedData.description !== undefined) updateObject.description = updatedData.description.trim() || null;
       if (updatedData.expense_method !== undefined) updateObject.expense_method = updatedData.expense_method;
       if (updatedData.expense_date !== undefined) updateObject.expense_date = updatedData.expense_date;
       console.log('updateObject date:', updateObject.expense_date)
@@ -627,17 +650,22 @@ export class ExpenseService {
     category_id: string;
     expense_method: string;
     expense_date: string;
+    description?: string;
   }): Promise<Expense | null> {
     try {
+      const payload: Record<string, any> = {
+        user_id: expenseData.user_id,
+        amount: expenseData.amount,
+        category_id: expenseData.category_id,
+        expense_method: expenseData.expense_method,
+        expense_date: expenseData.expense_date || new Date().toISOString(),
+      };
+      if (expenseData.description && expenseData.description.trim()) {
+        payload.description = expenseData.description.trim();
+      }
       const { data, error } = await supabase
         .from('expenses')
-        .insert([{
-          user_id: expenseData.user_id,
-          amount: expenseData.amount,
-          category_id: expenseData.category_id,
-          expense_method: expenseData.expense_method,
-          expense_date: expenseData.expense_date || new Date().toISOString(),
-        }])
+        .insert([payload])
         .select()
         .single();
 
@@ -996,6 +1024,65 @@ export const deductFromTransaction = async (
   return updateTransactionAmount(type, transactionId, Math.max(0, currentAmount - deductAmount));
 };
 
+export interface TransactionHistoryEntry {
+  id: number;
+  user_id: string;
+  transaction_id: number;
+  type: TransactionType;
+  person_name: string;
+  action: 'added' | 'repaid' | 'settled';
+  delta: number;
+  balance_after: number;
+  note?: string | null;
+  created_at: string;
+}
+
+/**
+ * Fetches all transaction history entries for a user and type from Supabase.
+ */
+export const fetchTransactionHistory = async (
+  userID: string,
+  type: TransactionType
+): Promise<TransactionHistoryEntry[]> => {
+  const { data, error } = await supabase
+    .from('transaction_history')
+    .select('*')
+    .eq('user_id', userID)
+    .eq('type', type)
+    .order('created_at', { ascending: false });
+
+  if (error) throw error;
+  return (data || []) as TransactionHistoryEntry[];
+};
+
+/**
+ * Inserts a transaction history event into Supabase.
+ */
+export const addTransactionHistoryEntry = async (
+  entry: Omit<TransactionHistoryEntry, 'id' | 'created_at'> & { created_at?: string }
+): Promise<TransactionHistoryEntry> => {
+  const payload = {
+    user_id: entry.user_id,
+    transaction_id: entry.transaction_id,
+    type: entry.type,
+    person_name: entry.person_name,
+    action: entry.action,
+    delta: entry.delta,
+    balance_after: entry.balance_after,
+    note: entry.note?.trim() || null,
+    ...(entry.created_at ? { created_at: entry.created_at } : {}),
+  };
+
+  const { data, error } = await supabase
+    .from('transaction_history')
+    .insert([payload])
+    .select('*')
+    .single();
+
+  if (error) throw error;
+  return data as TransactionHistoryEntry;
+};
+
 /**
  * Fetches expenses for a specific user.
  *
@@ -1013,31 +1100,15 @@ export async function fetchUserExpenses(userID: string, startDate: string, endDa
     throw new Error('A valid start and end date must be provided.');
   }
 
-  // --- Precise & Timezone-Safe Date Handling ---
-  const start = new Date(startDate);
-  const end = new Date(endDate);
-  end.setDate(end.getDate() + 1);
-
-  const { data, error } = await supabase
-    .from('expenses')
-    .select(`
+  const columns = `
       id,
       amount,
       description,
       expense_date,
       expense_method,
       category:categories ( name )
-    `)
-    .eq('user_id', userID)
-    .gte('expense_date', start.toISOString()) // greater than or equal to the start
-    .lt('expense_date', end.toISOString());   // LESS THAN the start of the next day
-
-  if (error) {
-    console.error('Supabase query error:', error);
-    throw error;
-  }
-
-  return data;
+    `;
+  return fetchExpenseRows(userID, expenseDateKey(startDate), addCalendarDays(expenseDateKey(endDate), 1), columns);
 }
 
 /**

@@ -1,3 +1,4 @@
+import { useAppTheme as useStyleTheme, cachePaletteStyles, type AppPalette } from '@/hooks/useAppTheme';
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View,
@@ -11,7 +12,6 @@ import {
   TextInput,
   Switch,
 } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons, MaterialIcons } from '@expo/vector-icons';
 import { router } from 'expo-router';
@@ -37,6 +37,9 @@ const formatCurrency = (val: number) =>
   `₹${val.toLocaleString('en-IN', { maximumFractionDigits: 0 })}`;
 
 export default function AdvancedToolsScreen() {
+  const { palette: stylePalette } = useStyleTheme();
+  const styles = getStyles(stylePalette);
+
   const [userID, setUserID] = useState<string>('');
   const [loading, setLoading] = useState<boolean>(true);
   const [refreshing, setRefreshing] = useState<boolean>(false);
@@ -439,13 +442,12 @@ export default function AdvancedToolsScreen() {
   ];
 
   return (
-    <SafeAreaView style={styles.container}>
-      <StatusBar style="light" />
+    <SafeAreaView style={styles.container} edges={['left', 'right', 'bottom']}>
 
       {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backButton}>
-          <Ionicons name="arrow-back" size={24} color="#FFFFFF" />
+          <Ionicons name="arrow-back" size={24} color={stylePalette.textPrimary} />
         </TouchableOpacity>
         <View style={styles.headerTextWrap}>
           <Text style={styles.headerTitle}>Data & Cleanup Tools</Text>
@@ -467,7 +469,7 @@ export default function AdvancedToolsScreen() {
                 <Ionicons
                   name={tab.icon}
                   size={16}
-                  color={active ? '#FFFFFF' : '#A7A2C2'}
+                  color={active ? '#FFFFFF' : '#8E8E93'}
                 />
                 <Text style={[styles.tabText, active && styles.tabTextActive]}>
                   {tab.label}
@@ -480,7 +482,7 @@ export default function AdvancedToolsScreen() {
 
       {loading ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color="#0ac7b8" />
+          <ActivityIndicator size="large" color={stylePalette.textPrimary} />
           <Text style={styles.loadingText}>Loading your categories & expenses...</Text>
         </View>
       ) : (
@@ -491,8 +493,8 @@ export default function AdvancedToolsScreen() {
             <RefreshControl
               refreshing={refreshing}
               onRefresh={onRefresh}
-              tintColor="#0ac7b8"
-              colors={['#0ac7b8']}
+              tintColor="#FFFFFF"
+              colors={['#FFFFFF']}
             />
           }
           showsVerticalScrollIndicator={false}
@@ -525,7 +527,7 @@ export default function AdvancedToolsScreen() {
               {/* Search Bar */}
               {categoryStats.length > 6 && (
                 <View style={styles.searchWrap}>
-                  <Ionicons name="search" size={16} color="#8D87A8" />
+                  <Ionicons name="search" size={16} color={stylePalette.textSecondary} />
                   <TextInput
                     style={styles.searchInput}
                     placeholder="Filter categories..."
@@ -535,7 +537,7 @@ export default function AdvancedToolsScreen() {
                   />
                   {catSearch.length > 0 && (
                     <TouchableOpacity onPress={() => setCatSearch('')}>
-                      <Ionicons name="close-circle" size={16} color="#8D87A8" />
+                      <Ionicons name="close-circle" size={16} color={stylePalette.textSecondary} />
                     </TouchableOpacity>
                   )}
                 </View>
@@ -560,7 +562,7 @@ export default function AdvancedToolsScreen() {
                             <Ionicons
                               name={selected ? 'checkbox' : 'square-outline'}
                               size={20}
-                              color={selected ? '#0ac7b8' : '#8D87A8'}
+                              color={selected ? '#FFFFFF' : '#636366'}
                             />
                             <Text style={styles.rowName}>{cat.name}</Text>
                           </View>
@@ -639,10 +641,10 @@ export default function AdvancedToolsScreen() {
                     disabled={busy}
                   >
                     {busy ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                      <ActivityIndicator color={stylePalette.textPrimary} />
                     ) : (
                       <>
-                        <Ionicons name="git-merge-outline" size={18} color="#FFFFFF" />
+                        <Ionicons name="git-merge-outline" size={18} color={stylePalette.textPrimary} />
                         <Text style={styles.primaryBtnText}>Merge Selected Categories</Text>
                       </>
                     )}
@@ -698,7 +700,7 @@ export default function AdvancedToolsScreen() {
                     <Switch
                       value={moveUpdateRecurring}
                       onValueChange={setMoveUpdateRecurring}
-                      trackColor={{ false: '#3A3256', true: '#0ac7b8' }}
+                      trackColor={{ false: '#27272A', true: '#FFFFFF' }}
                       thumbColor="#FFFFFF"
                     />
                   </View>
@@ -708,7 +710,7 @@ export default function AdvancedToolsScreen() {
                     <Switch
                       value={moveDeleteSource}
                       onValueChange={setMoveDeleteSource}
-                      trackColor={{ false: '#3A3256', true: '#ff6b6b' }}
+                      trackColor={{ false: '#27272A', true: '#ff6b6b' }}
                       thumbColor="#FFFFFF"
                     />
                   </View>
@@ -732,10 +734,10 @@ export default function AdvancedToolsScreen() {
                     disabled={busy}
                   >
                     {busy ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                      <ActivityIndicator color={stylePalette.textPrimary} />
                     ) : (
                       <>
-                        <Ionicons name="swap-horizontal" size={18} color="#FFFFFF" />
+                        <Ionicons name="swap-horizontal" size={18} color={stylePalette.textPrimary} />
                         <Text style={styles.primaryBtnText}>Move Expenses</Text>
                       </>
                     )}
@@ -775,10 +777,10 @@ export default function AdvancedToolsScreen() {
                     disabled={busy}
                   >
                     {busy ? (
-                      <ActivityIndicator color="#FFFFFF" />
+                      <ActivityIndicator color={stylePalette.textPrimary} />
                     ) : (
                       <>
-                        <MaterialIcons name="delete-sweep" size={20} color="#FFFFFF" />
+                        <MaterialIcons name="delete-sweep" size={20} color={stylePalette.textPrimary} />
                         <Text style={styles.primaryBtnText}>
                           Delete {unusedCategories.length} Unused
                         </Text>
@@ -864,10 +866,10 @@ export default function AdvancedToolsScreen() {
                 disabled={busy}
               >
                 {busy ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color={stylePalette.textPrimary} />
                 ) : (
                   <>
-                    <Ionicons name="card-outline" size={18} color="#FFFFFF" />
+                    <Ionicons name="card-outline" size={18} color={stylePalette.textPrimary} />
                     <Text style={styles.primaryBtnText}>Update Payment Method</Text>
                   </>
                 )}
@@ -889,10 +891,10 @@ export default function AdvancedToolsScreen() {
                 disabled={scanningDups}
               >
                 {scanningDups ? (
-                  <ActivityIndicator color="#FFFFFF" />
+                  <ActivityIndicator color={stylePalette.textPrimary} />
                 ) : (
                   <>
-                    <Ionicons name="search" size={18} color="#FFFFFF" />
+                    <Ionicons name="search" size={18} color={stylePalette.textPrimary} />
                     <Text style={styles.primaryBtnText}>
                       {duplicates === null ? 'Scan for Duplicates' : 'Re-scan Expenses'}
                     </Text>
@@ -962,10 +964,10 @@ export default function AdvancedToolsScreen() {
   );
 }
 
-const styles = StyleSheet.create({
+const getStyles = cachePaletteStyles((palette: AppPalette) => StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: '#171223',
+    backgroundColor: palette.bg,
   },
   header: {
     flexDirection: 'row',
@@ -973,7 +975,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 14,
     borderBottomWidth: 1,
-    borderBottomColor: '#26203A',
+    borderBottomColor: palette.separator,
   },
   backButton: {
     padding: 6,
@@ -983,19 +985,19 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   headerTitle: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 20,
     fontFamily: 'InterBold',
   },
   headerSubtitle: {
-    color: '#9E99B8',
+    color: palette.textSecondary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
     marginTop: 2,
   },
   tabsWrapper: {
     borderBottomWidth: 1,
-    borderBottomColor: '#26203A',
+    borderBottomColor: palette.separator,
   },
   tabsRow: {
     paddingHorizontal: 14,
@@ -1009,18 +1011,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderRadius: 20,
-    backgroundColor: '#211B33',
+    backgroundColor: palette.surface,
   },
   tabPillActive: {
-    backgroundColor: '#5A4E8E',
+    backgroundColor: palette.surfaceElevated,
   },
   tabText: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
   tabTextActive: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
   },
   centerBox: {
     flex: 1,
@@ -1029,7 +1031,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   loadingText: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 14,
     fontFamily: 'InterSemiBold',
   },
@@ -1041,17 +1043,17 @@ const styles = StyleSheet.create({
     paddingBottom: 40,
   },
   card: {
-    backgroundColor: '#211B33',
+    backgroundColor: palette.surface,
     borderRadius: 16,
     padding: 16,
   },
   cardTitle: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 18,
     fontFamily: 'InterBold',
   },
   cardDesc: {
-    color: '#A7A2C2',
+    color: palette.textSecondary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
     marginTop: 6,
@@ -1060,22 +1062,22 @@ const styles = StyleSheet.create({
   searchWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#171223',
+    backgroundColor: palette.bg,
     borderRadius: 10,
     paddingHorizontal: 12,
     height: 40,
     marginTop: 12,
     gap: 8,
     borderWidth: 1,
-    borderColor: '#312A4A',
+    borderColor: palette.separator,
   },
   searchInput: {
     flex: 1,
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 13,
   },
   sectionLabel: {
-    color: '#C8BFFF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
     marginTop: 18,
@@ -1088,7 +1090,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#28213D',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 10,
     paddingHorizontal: 12,
     paddingVertical: 11,
@@ -1096,8 +1098,8 @@ const styles = StyleSheet.create({
     borderColor: 'transparent',
   },
   selectRowActive: {
-    borderColor: '#0ac7b8',
-    backgroundColor: '#1E2C36',
+    borderColor: '#FFFFFF',
+    backgroundColor: palette.surfaceElevated,
   },
   rowLeft: {
     flexDirection: 'row',
@@ -1106,12 +1108,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   rowName: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterSemiBold',
   },
   rowMeta: {
-    color: '#9E99B8',
+    color: palette.textSecondary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
   },
@@ -1125,14 +1127,14 @@ const styles = StyleSheet.create({
     flex: 1,
     paddingVertical: 10,
     borderRadius: 10,
-    backgroundColor: '#28213D',
+    backgroundColor: palette.surfaceElevated,
     alignItems: 'center',
   },
   modeBtnActive: {
-    backgroundColor: '#5A4E8E',
+    backgroundColor: palette.surfaceElevated,
   },
   modeBtnText: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
@@ -1146,30 +1148,30 @@ const styles = StyleSheet.create({
     paddingHorizontal: 12,
     paddingVertical: 8,
     borderRadius: 18,
-    backgroundColor: '#28213D',
+    backgroundColor: palette.surfaceElevated,
     borderWidth: 1,
-    borderColor: '#3A3256',
+    borderColor: palette.separator,
   },
   pillChipActive: {
-    backgroundColor: '#0ac7b8',
-    borderColor: '#0ac7b8',
+    backgroundColor: palette.primary,
+    borderColor: '#FFFFFF',
   },
   pillChipText: {
-    color: '#D5D0ED',
+    color: palette.textSecondary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
   },
   pillChipTextActive: {
-    color: '#171223',
+    color: palette.onPrimary,
   },
   input: {
-    backgroundColor: '#171223',
+    backgroundColor: palette.bg,
     borderRadius: 10,
     borderWidth: 1,
-    borderColor: '#3A3256',
+    borderColor: palette.separator,
     paddingHorizontal: 14,
     paddingVertical: 11,
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     marginBottom: 10,
   },
@@ -1180,7 +1182,7 @@ const styles = StyleSheet.create({
     marginTop: 14,
   },
   switchLabel: {
-    color: '#EAE6FF',
+    color: palette.textPrimary,
     fontSize: 13,
     fontFamily: 'InterSemiBold',
     flex: 1,
@@ -1188,26 +1190,26 @@ const styles = StyleSheet.create({
   },
   previewBox: {
     marginTop: 16,
-    backgroundColor: '#1A2632',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 12,
     padding: 12,
     borderWidth: 1,
-    borderColor: '#0ac7b8',
+    borderColor: '#FFFFFF',
     gap: 4,
   },
   previewTitle: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
     fontSize: 11,
     fontFamily: 'InterBold',
     letterSpacing: 0.6,
   },
   previewText: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterBold',
   },
   previewSub: {
-    color: '#B8B2D4',
+    color: palette.textSecondary,
     fontSize: 12,
   },
   primaryBtn: {
@@ -1215,7 +1217,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: 8,
-    backgroundColor: '#5A4E8E',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 12,
     paddingVertical: 13,
     marginTop: 18,
@@ -1234,7 +1236,7 @@ const styles = StyleSheet.create({
     opacity: 0.6,
   },
   primaryBtnText: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterBold',
   },
@@ -1244,13 +1246,13 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   emptyTitle: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 15,
     fontFamily: 'InterBold',
     marginTop: 6,
   },
   emptySub: {
-    color: '#9E99B8',
+    color: palette.textSecondary,
     fontSize: 12,
   },
   dupList: {
@@ -1258,7 +1260,7 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   dupGroup: {
-    backgroundColor: '#28213D',
+    backgroundColor: palette.surfaceElevated,
     borderRadius: 12,
     padding: 12,
     gap: 8,
@@ -1270,23 +1272,23 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   dupTitle: {
-    color: '#FFFFFF',
+    color: palette.textPrimary,
     fontSize: 14,
     fontFamily: 'InterBold',
   },
   dupDate: {
-    color: '#9E99B8',
+    color: palette.textSecondary,
     fontSize: 12,
     marginTop: 2,
   },
   keepFirstBtn: {
-    backgroundColor: '#3D325D',
+    backgroundColor: palette.surfaceElevated,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 8,
   },
   keepFirstText: {
-    color: '#0ac7b8',
+    color: palette.textPrimary,
     fontSize: 12,
     fontFamily: 'InterBold',
   },
@@ -1294,7 +1296,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: '#1E1830',
+    backgroundColor: palette.surface,
     borderRadius: 8,
     paddingHorizontal: 10,
     paddingVertical: 8,
@@ -1304,18 +1306,18 @@ const styles = StyleSheet.create({
     marginRight: 10,
   },
   dupItemLabel: {
-    color: '#D5D0ED',
+    color: palette.textSecondary,
     fontSize: 12,
     fontFamily: 'InterSemiBold',
   },
   dupItemDesc: {
-    color: '#8D87A8',
+    color: palette.textMuted,
     fontSize: 11,
     marginTop: 2,
   },
   dupDeleteBtn: {
     padding: 6,
     borderRadius: 8,
-    backgroundColor: '#352130',
+    backgroundColor: palette.surfaceElevated,
   },
-});
+}));
